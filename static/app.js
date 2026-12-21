@@ -39,6 +39,7 @@ const CATEGORY_COLORS = {
   notes_study: "#2dd4bf",
   code_ui: "#22d3ee",
   anime: "#f472b6",
+  chats_web: "#67e8f9",
   scenery_objects: "#4ade80",
   wallpapers_art: "#c084fc",
   uncategorized: "#94a3b8",
@@ -185,6 +186,8 @@ function bindEvents() {
     }
   });
   $("startScanBtn").addEventListener("click", startScan);
+  $("classifyPendingBtn").addEventListener("click", classifyPendingOnly);
+  $("vlmStatusPill").addEventListener("click", checkVlmStatus);
 
   // Face calibration slider
   $("thresholdSlider").addEventListener("input", (e) => {
@@ -683,6 +686,23 @@ async function startScan() {
       body: JSON.stringify({
         folders: folder ? [folder] : [],
         passes,
+        use_gpu: $("scanGpuCheck").checked,
+      }),
+    });
+    $("scanDrawer").classList.add("hidden");
+    subscribeScanProgress();
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+async function classifyPendingOnly() {
+  try {
+    await api("/api/scan/start", {
+      method: "POST",
+      body: JSON.stringify({
+        folders: [],
+        passes: [2, 3],
         use_gpu: $("scanGpuCheck").checked,
       }),
     });

@@ -1,6 +1,6 @@
 [project]
 name = "lensloom"
-version = "1.0.0"
+version = "1.0.1"
 description = "LensLoom — 100% local, privacy-first image organizer powered by offline ML models, SQLite FTS5, and FastAPI."
 requires-python = ">=3.11,<3.13"
 

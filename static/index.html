@@ -28,7 +28,7 @@
         </svg>
       </div>
       <div>
-        <div class="brand-title">LensLoom <span class="ver-tag">v1.0</span></div>
+        <div class="brand-title">LensLoom <span class="ver-tag">v1.0.1</span></div>
         <div class="brand-sub">100% Local · Read-Only Studio</div>
       </div>
     </div>
@@ -97,6 +97,7 @@
         <div class="input-row">
           <label class="inline-check"><input id="scanGpuCheck" type="checkbox" checked /> GPU</label>
           <button id="startScanBtn" class="btn btn-primary" type="button">Start Scan</button>
+          <button id="classifyPendingBtn" class="btn btn-secondary" type="button" title="Run Passes 2 & 3 on existing pending/uncategorized photos">Classify Pending</button>
           <button id="closeScanBtn" class="btn btn-ghost" type="button">Close</button>
         </div>
       </div>
@@ -210,7 +211,7 @@
       <div id="viewReview" class="view hidden">
         <div class="view-toolbar">
           <div id="reviewStats" class="stats-text">Review Queue</div>
-          <div class="hint-text">Hotkeys: <code>1–9</code>, <code>0</code>, <code>A</code> (Anime), <code>W</code> (Art) · <code>← / →</code> skip</div>
+          <div class="hint-text">Hotkeys: <code>1–9</code>, <code>0</code>, <code>A</code> (Anime), <code>C</code> (Chats), <code>W</code> (Art) · <code>← / →</code> skip</div>
         </div>
         <div id="reviewStage" class="review-stage"></div>
         <div id="reviewEmpty" class="empty-state hidden">
