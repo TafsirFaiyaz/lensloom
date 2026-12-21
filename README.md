@@ -57,17 +57,32 @@ data/
 
 ## Running LensLoom
 
-### Local Web UI (`http://127.0.0.1:8000`)
+### Native Desktop App (Recommended — Zero Browser Chrome)
+Double-click **`LensLoom.bat`** (or run `python desktop.py`) to launch **LensLoom** as a standalone native desktop window powered by Windows Edge WebView2 (or GTK/Qt on Linux) with an embedded loopback backend, native OS folder pickers, "Reveal in File Explorer", and automatic clean shutdown when closed:
+
+```powershell
+# Launch the native desktop application
+.\LensLoom.bat
+# Or from terminal:
+python desktop.py
+
+# Optional: install a Windows Start Menu or Desktop shortcut with the LensLoom icon
+python scripts\create_shortcut.py --start-menu
+python scripts\create_shortcut.py --desktop
+```
+
+### Browser / Server Mode (Optional)
 ```powershell
 python app.py
-# Or: uvicorn app:app --host 127.0.0.1 --port 8000
+# Then open http://127.0.0.1:8000
 ```
-Open **http://127.0.0.1:8000** in your browser for:
+
+Inside the app you get:
 - **Scan Folder** drawer (native OS folder picker + pass selection + live SSE progress bar)
-- **Gallery** with multi-filter sidebar (Category, Country/City, Year-Month, Auto-Trips/Events, Social/Named People, Scene Tags, Blurry/Bursts/Duplicates) + instant **FTS5 full-text search**
+- **Gallery** with multi-filter sidebar (Category, Country/City, Year-Month, Auto-Trips/Events, Social/Named People, Scene Tags, Blurry/Bursts/Duplicates), instant **FTS5 full-text search**, and **Reveal in File Explorer**
 - **Review Queue** tab for low-confidence items (`< 0.70`) with **`1–9` / `0` keyboard shortcuts**
-- **Face Calibration** tab with live `me_similarity` slider & instant threshold re-apply
-- **Export & Undo** modal with dry-run template preview, mode selector (`Hardlink`/`Symlink`/`Copy`/`Move`), and one-click **Undo Last Export**
+- **Face Calibration** tab with one-click **Open `me_refs` Folder**, live `me_similarity` slider & instant threshold re-apply
+- **Export & Undo** modal with native folder picker, dry-run template preview, mode selector (`Hardlink`/`Symlink`/`Copy`/`Move`), **Open Export Folder**, and one-click **Undo Last Export**
 
 ### CLI Usage
 ```powershell
