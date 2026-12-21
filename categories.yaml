@@ -1,0 +1,181 @@
+# ==============================================================================
+# Local Image Organizer — Extensible Category & Pipeline Configuration
+# ==============================================================================
+# Edit this file to add, rename, or retune categories, priority rules,
+# thresholds, and export folder templates without changing pipeline code.
+
+version: "1.0"
+
+defaults:
+  # Images with final confidence below this go to the Review Queue.
+  confidence_threshold: 0.70
+
+  # Fallback category when classification is ambiguous or low-confidence.
+  fallback_category: "uncategorized"
+
+  # Safe export defaults (original source folders are always read-only).
+  export_mode: "hardlink"  # hardlink | symlink | copy | move
+  export_template: "{primary}/{year_month}"
+
+  # Pass 0: Offline EXIF/GPS & Auto-Trip/Event clustering parameters.
+  location_inherit_minutes: 30
+  event_gap_hours: 6.0
+  event_distance_km: 50.0
+
+  # Pass 0: Pure-math quality & burst detection thresholds.
+  blur_laplacian_threshold: 100.0
+  burst_phash_max_distance: 8
+  burst_window_seconds: 15
+
+  # Pass 1: InsightFace cosine similarity thresholds (tune in Face Calibration UI).
+  face_model: "buffalo_l"
+  me_similarity_threshold: 0.42
+  person_similarity_threshold: 0.45
+  min_face_det_score: 0.50
+
+  # Pass 2: EasyOCR languages & rule thresholds.
+  ocr_languages: ["en", "ar"]
+  ocr_min_confidence: 0.35
+
+  # Pass 3: Local Ollama VLM settings (100% offline on localhost).
+  ollama_base_url: "http://127.0.0.1:11434"
+  vlm_model: "qwen2.5vl:3b"
+  vlm_max_image_dim: 1024
+  vlm_timeout_seconds: 90
+  vlm_keep_alive: "0s"  # Immediately unload from 8 GB VRAM after batch/pass
+
+# Deterministic priority order used to pick a single `primary_label` when an
+# image receives multiple tags. Higher in the list = higher priority.
+priority:
+  - me
+  - others
+  - documents_receipts
+  - quran_hadith
+  - prompts
+  - code_ui
+  - notes_study
+  - memes
+  - quotes
+  - scenery_objects
+  - wallpapers_art
+  - uncategorized
+
+# Controlled vocabulary for real-photo scene/context sub-tags (Pass 3).
+scene_tags:
+  - indoor
+  - outdoor
+  - nature
+  - food
+  - night
+  - portrait_selfie
+  - event_celebration
+  - architecture
+  - travel
+
+# Controlled vocabulary for social/people sub-tags (Pass 1).
+social_tags:
+  - solo_me
+  - group_with_me
+  - others_only
+  - no_people
+
+# Allowed placeholders in export_template strings:
+#   {primary}, {year}, {month}, {year_month}, {location_country},
+#   {location_city}, {event_id}, {social_tag}
+
+categories:
+  me:
+    display_name: "Me"
+    description: "Real photos containing my face (solo or in a group)."
+    is_real_photo: true
+    confidence_threshold: 0.70
+    export_template: "{primary}/{year}/{location_city}"
+    hotkey: "1"
+
+  others:
+    display_name: "Others"
+    description: "Real photos containing other people's faces without me."
+    is_real_photo: true
+    confidence_threshold: 0.70
+    export_template: "{primary}/{year}/{location_city}"
+    hotkey: "2"
+
+  quran_hadith:
+    display_name: "Quran & Hadith"
+    description: "Quran verses, Hadith, Islamic reminders, duas, or Arabic calligraphy with religious text."
+    is_real_photo: false
+    confidence_threshold: 0.70
+    export_template: "{primary}/{year_month}"
+    hotkey: "3"
+
+  quotes:
+    display_name: "Quotes"
+    description: "General motivational, philosophical, literary, or aesthetic text quotes (non-religious)."
+    is_real_photo: false
+    confidence_threshold: 0.70
+    export_template: "{primary}/{year_month}"
+    hotkey: "4"
+
+  memes:
+    display_name: "Memes"
+    description: "Reaction images, captioned humor, comic panels, or social-media joke screenshots."
+    is_real_photo: false
+    confidence_threshold: 0.70
+    export_template: "{primary}/{year_month}"
+    hotkey: "5"
+
+  prompts:
+    display_name: "AI Prompts"
+    description: "Screenshots of AI prompts, LLM chats, system instructions, or prompt templates."
+    is_real_photo: false
+    confidence_threshold: 0.70
+    export_template: "{primary}/{year_month}"
+    hotkey: "6"
+
+  documents_receipts:
+    display_name: "Documents & Receipts"
+    description: "IDs, bills, invoices, receipts, tickets, official forms, or scanned pages."
+    is_real_photo: false
+    confidence_threshold: 0.75
+    export_template: "{primary}/{year}/{year_month}"
+    hotkey: "7"
+
+  notes_study:
+    display_name: "Notes & Study"
+    description: "Lecture slides, handwritten notes, whiteboards, study diagrams, or cheat sheets."
+    is_real_photo: false
+    confidence_threshold: 0.70
+    export_template: "{primary}/{year_month}"
+    hotkey: "8"
+
+  code_ui:
+    display_name: "Code & UI"
+    description: "Code snippets, terminal screenshots, app/web UI designs, or error logs."
+    is_real_photo: false
+    confidence_threshold: 0.70
+    export_template: "{primary}/{year_month}"
+    hotkey: "9"
+
+  scenery_objects:
+    display_name: "Scenery & Objects"
+    description: "Real-world photos with no people (travel, food, nature, architecture, products)."
+    is_real_photo: true
+    confidence_threshold: 0.70
+    export_template: "{primary}/{year}/{location_city}"
+    hotkey: "0"
+
+  wallpapers_art:
+    display_name: "Wallpapers & Art"
+    description: "Digital art, illustrations, minimalist backgrounds, anime, or graphic posters."
+    is_real_photo: false
+    confidence_threshold: 0.70
+    export_template: "{primary}/{year_month}"
+    hotkey: null
+
+  uncategorized:
+    display_name: "Uncategorized"
+    description: "Fallback for low-confidence, corrupted-metadata, or ambiguous items."
+    is_real_photo: false
+    confidence_threshold: 0.0
+    export_template: "{primary}/{year_month}"
+    hotkey: null
