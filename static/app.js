@@ -28,6 +28,7 @@ const state = {
   reviewIndex: 0,
   calibrationItems: [],
   scanEventSource: null,
+  organizeInPlace: true,
 };
 
 const CATEGORY_COLORS = {
@@ -212,8 +213,11 @@ function bindEvents() {
     }
   });
 
-  // Export modal
+  // Organize / Export modal & top-bar quick Undo
   $("openExportBtn").addEventListener("click", openExportModal);
+  $("topUndoBtn").addEventListener("click", undoLastExport);
+  $("modeInPlaceBtn").addEventListener("click", () => setOrganizeMode(true));
+  $("modeSeparateBtn").addEventListener("click", () => setOrganizeMode(false));
   $("browseExportBtn").addEventListener("click", async () => {
     try {
       const picked = await selectFolderNative("Select Export Destination Folder");
@@ -344,6 +348,16 @@ async function refreshFilters() {
   populateSelect("filterScene", "All Scene Tags", data.scene_tags, state.filters.scene_tag);
   populateSelect("filterAnime", "All Anime Series", data.anime_titles || [], state.filters.anime_title);
   populateSelect("filterGame", "All Games", data.game_titles || [], state.filters.game_title);
+
+  const topUndo = $("topUndoBtn");
+  if (topUndo) {
+    if (data.active_undo_run) {
+      topUndo.textContent = `Undo (#${data.active_undo_run.id})`;
+      topUndo.classList.remove("hidden");
+    } else {
+      topUndo.classList.add("hidden");
+    }
+  }
 }
 
 function populateSelect(elId, defaultLabel, pairs, selectedVal) {
@@ -816,18 +830,47 @@ function subscribeScanProgress() {
   };
 }
 
-/* === Export & Undo Modal === */
+/* === Organize / Export & Undo Modal === */
+
+function setOrganizeMode(inPlace) {
+  state.organizeInPlace = inPlace;
+  $("modeInPlaceBtn").classList.toggle("active", inPlace);
+  $("modeSeparateBtn").classList.toggle("active", !inPlace);
+
+  const sourceRoot = (state.filtersMeta && state.filtersMeta.active_source_root) || "";
+  if (inPlace) {
+    $("exportDestLabel").textContent = "Target Folder (Same Scanned Folder)";
+    $("exportDestInput").value = sourceRoot || "";
+    $("exportModeField").classList.add("hidden");
+    $("modeHelperText").innerHTML =
+      "Moves classified photos into category &amp; sub-category folders right inside your scanned folder on disk. Fully reversible anytime via <strong>Undo</strong>.";
+    $("runExportBtn").textContent = "Organize Folder Now";
+  } else {
+    $("exportDestLabel").textContent = "Destination Folder";
+    if (!$("exportDestInput").value || $("exportDestInput").value === sourceRoot) {
+      $("exportDestInput").value = "sorted";
+    }
+    $("exportModeField").classList.remove("hidden");
+    $("modeHelperText").innerHTML =
+      "Keeps your source folder untouched and writes sorted copies or links into a separate destination folder. Also reversible via <strong>Undo</strong>.";
+    $("runExportBtn").textContent = "Execute Export";
+  }
+}
 
 async function openExportModal() {
   $("exportModal").classList.remove("hidden");
   $("exportStatusMsg").classList.add("hidden");
+  setOrganizeMode(state.organizeInPlace);
   await refreshExportRuns();
+  await previewExport();
 }
 
 function buildExportPayload() {
+  const sourceRoot = (state.filtersMeta && state.filtersMeta.active_source_root) || "";
   return {
-    dest_root: $("exportDestInput").value.trim() || "sorted",
-    mode: $("exportModeSelect").value,
+    dest_root: $("exportDestInput").value.trim() || (state.organizeInPlace ? sourceRoot : "sorted"),
+    mode: state.organizeInPlace ? "move" : $("exportModeSelect").value,
+    in_place: state.organizeInPlace,
     template_override: $("exportTemplateInput").value.trim() || null,
     include_review: $("exportIncludeReview").checked,
     include_exported: $("exportIncludeExported").checked,
@@ -881,9 +924,13 @@ async function undoLastExport() {
       method: "POST",
       body: JSON.stringify({}),
     });
+    const msg = `Undid run #${res.run_id} (${res.mode}): restored ${res.restored}, removed ${res.removed_links_or_copies}, pruned ${res.pruned_dirs} empty folders.`;
     const banner = $("exportStatusMsg");
-    banner.textContent = `Undid export run #${res.run_id} (${res.mode}): removed ${res.removed_links_or_copies}, restored ${res.restored}, pruned ${res.pruned_dirs} empty dirs.`;
-    banner.classList.remove("hidden");
+    if (banner) {
+      banner.textContent = msg;
+      banner.classList.remove("hidden");
+    }
+    showToast(msg);
     await refreshExportRuns();
     await refreshFilters();
     if (state.tab === "gallery") await loadGallery(true);

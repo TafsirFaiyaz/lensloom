@@ -28,7 +28,7 @@
         </svg>
       </div>
       <div>
-        <div class="brand-title">LensLoom <span class="ver-tag">v1.2.0</span></div>
+        <div class="brand-title">LensLoom <span class="ver-tag">v1.3.0</span></div>
         <div class="brand-sub">100% Local · Read-Only Studio</div>
       </div>
     </div>
@@ -57,7 +57,8 @@
     <div class="topbar-actions">
       <span id="vlmStatusPill" class="vlm-pill" title="Local Ollama VLM Status">Checking VLM…</span>
       <button id="openScanBtn" class="btn btn-secondary">Scan Folder</button>
-      <button id="openExportBtn" class="btn btn-primary">Export &amp; Undo</button>
+      <button id="topUndoBtn" class="btn btn-danger hidden" type="button" title="Undo the last folder organize or export run">Undo Last</button>
+      <button id="openExportBtn" class="btn btn-primary">Organize Folder</button>
     </div>
   </header>
 
@@ -274,25 +275,37 @@
     </div>
   </div>
 
-  <!-- Export & Undo Modal -->
+  <!-- Organize / Export & Undo Modal -->
   <div id="exportModal" class="modal hidden" role="dialog" aria-modal="true">
     <div class="modal-backdrop" data-close="exportModal"></div>
     <div class="modal-card modal-wide">
       <div class="modal-header">
-        <h3>Safe Export &amp; Reversible Undo</h3>
+        <h3>Organize Folder &amp; Reversible Undo</h3>
         <button class="btn btn-ghost" data-close="exportModal" type="button">✕</button>
       </div>
       <div class="modal-body">
+        <div class="mode-switch">
+          <button type="button" id="modeInPlaceBtn" class="mode-switch-btn active">
+            Organize Inside Same Folder (In-Place)
+          </button>
+          <button type="button" id="modeSeparateBtn" class="mode-switch-btn">
+            Export to Separate Folder
+          </button>
+        </div>
+        <div id="modeHelperText" class="mode-helper">
+          Moves classified photos into category &amp; sub-category folders right inside your scanned folder on disk. Fully reversible anytime via <strong>Undo</strong>.
+        </div>
+
         <div class="export-form-grid">
           <div>
-            <label for="exportDestInput">Destination Folder</label>
+            <label for="exportDestInput" id="exportDestLabel">Target Folder (Same Scanned Folder)</label>
             <div class="input-row">
-              <input id="exportDestInput" type="text" value="sorted" />
+              <input id="exportDestInput" type="text" value="" placeholder="Auto-filled from scanned folder" />
               <button id="browseExportBtn" class="btn btn-secondary" type="button">Browse…</button>
             </div>
           </div>
-          <div>
-            <label for="exportModeSelect">Export Mode</label>
+          <div id="exportModeField">
+            <label for="exportModeSelect">Transfer Mode</label>
             <select id="exportModeSelect">
               <option value="hardlink">Hardlink (Zero extra space, source untouched)</option>
               <option value="symlink">Symlink (Pointer link)</option>
@@ -301,8 +314,8 @@
             </select>
           </div>
           <div class="span-2">
-            <label for="exportTemplateInput">Folder Template Override (leave empty for per-category defaults in categories.yaml)</label>
-            <input id="exportTemplateInput" type="text" placeholder="e.g. {primary}/{year}/{location_city}" />
+            <label for="exportTemplateInput">Folder Template Override (leave empty for per-category defaults: e.g. games/{game_title}, anime/{anime_title}, me/{year}/{location_city})</label>
+            <input id="exportTemplateInput" type="text" placeholder="Leave empty for smart per-category sub-folders, or enter e.g. {primary}" />
             <div class="template-chips">
               <button type="button" class="chip-btn" data-tpl="{primary}">{primary}</button>
               <button type="button" class="chip-btn" data-tpl="{year}">{year}</button>
@@ -317,15 +330,15 @@
           </div>
           <div class="span-2 export-checks">
             <label><input type="checkbox" id="exportIncludeReview" /> Include Review Queue items</label>
-            <label><input type="checkbox" id="exportIncludeExported" /> Include previously exported items</label>
+            <label><input type="checkbox" id="exportIncludeExported" checked /> Re-organize already sorted items if category/title changed</label>
           </div>
         </div>
 
         <div class="export-actions">
-          <button id="previewExportBtn" class="btn btn-secondary" type="button">Preview Paths (Dry-Run)</button>
-          <button id="runExportBtn" class="btn btn-primary" type="button">Execute Export</button>
-          <button id="openExportFolderBtn" class="btn btn-secondary" type="button">Open Export Folder</button>
-          <button id="undoExportBtn" class="btn btn-danger" type="button">Undo Last Export</button>
+          <button id="previewExportBtn" class="btn btn-secondary" type="button">Preview Folder Layout</button>
+          <button id="runExportBtn" class="btn btn-primary" type="button">Organize Now</button>
+          <button id="openExportFolderBtn" class="btn btn-secondary" type="button">Open Folder in Explorer</button>
+          <button id="undoExportBtn" class="btn btn-danger" type="button">Undo Last Organize</button>
         </div>
 
         <div id="exportStatusMsg" class="status-banner hidden"></div>
