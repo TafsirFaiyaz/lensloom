@@ -18,7 +18,7 @@ from organizer.config import OrganizerConfig, load_config
 from organizer.db import Database, dumps_json_list
 from organizer.faces import release_gpu_memory
 from organizer.ingest import register_heif_support
-from organizer.rules import apply_fast_rules
+from organizer.rules import apply_fast_rules, match_filename_rules
 
 logger = logging.getLogger(__name__)
 
@@ -209,6 +209,28 @@ def run_pass2(
                 summary.errors += 1
                 continue
 
+            # Fast filename check (e.g. NVIDIA GeForce "<Game> Screenshot YYYY.MM.DD - ...")
+            # skips OCR GPU time completely when unambiguous!
+            fn_match = match_filename_rules(file_path.name, cfg)
+            has_manual = row.get("manual_label") is not None
+            if fn_match is not None:
+                update_fields: dict[str, object] = {
+                    "pred_label": fn_match.primary_label,
+                    "tags_json": dumps_json_list(fn_match.tags),
+                    "confidence": fn_match.confidence,
+                    "reason": fn_match.reason,
+                    "model_version": "rules+filename:v1",
+                }
+                if fn_match.game_title and str(row.get("game_title_source") or "none") != "manual":
+                    update_fields["game_title"] = fn_match.game_title
+                    update_fields["game_title_source"] = "vlm"
+                if not has_manual and row.get("status") != "exported":
+                    update_fields["status"] = "auto"
+                db.update_image(int(row["id"]), **update_fields)
+                summary.rule_resolved += 1
+                summary.processed += 1
+                continue
+
             try:
                 existing_ocr = str(row.get("ocr_text") or "")
                 if not force and existing_ocr.strip():
@@ -225,10 +247,9 @@ def run_pass2(
                 summary.errors += 1
                 continue
 
-            update_fields: dict[str, object] = {"ocr_text": ocr_text}
+            update_fields = {"ocr_text": ocr_text}
             rule_match = apply_fast_rules(ocr_text, cfg)
 
-            has_manual = row.get("manual_label") is not None
             if rule_match is not None:
                 thresh = cfg.threshold_for(rule_match.primary_label)
                 update_fields["pred_label"] = rule_match.primary_label

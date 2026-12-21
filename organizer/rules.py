@@ -41,6 +41,38 @@ class RuleMatch:
     tags: list[str]
     confidence: float
     reason: str
+    game_title: str | None = None
+
+
+# NVIDIA GeForce Experience / ShadowPlay / Xbox Game Bar auto-named gameplay screenshots:
+# e.g. "007 First Light Screenshot 2026.06.08 - 15.34.55.03.png"
+#      "Elden Ring Screenshot 2025.04.12 - 20.11.02.14.png"
+_GAME_SCREENSHOT_FILENAME_RE = re.compile(
+    r"^(?P<title>[A-Za-z0-9][A-Za-z0-9 '\-:&.!]{1,80}?)\s+Screenshot\s+\d{4}[.\-]\d{2}[.\-]\d{2}\s*[-_]",
+    re.IGNORECASE,
+)
+_GENERIC_APP_PREFIXES: frozenset[str] = frozenset(
+    {"desktop", "windows", "chrome", "edge", "firefox", "brave", "explorer", "vlc", "obs", "discord", "code"}
+)
+
+
+def match_filename_rules(file_name: str, config: OrganizerConfig) -> RuleMatch | None:
+    """Detect unambiguous overlay-named game screenshots from filename metadata."""
+    if "games" not in config.categories or not file_name:
+        return None
+    m = _GAME_SCREENSHOT_FILENAME_RE.match(file_name.strip())
+    if not m:
+        return None
+    title = m.group("title").strip(" -_")
+    if not title or title.lower() in _GENERIC_APP_PREFIXES:
+        return None
+    return RuleMatch(
+        primary_label="games",
+        tags=["games"],
+        confidence=0.96,
+        reason=f"Matched game overlay screenshot filename pattern for '{title}'.",
+        game_title=title,
+    )
 
 
 # --- High-precision rule patterns ---

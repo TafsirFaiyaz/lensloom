@@ -1,7 +1,7 @@
 """Unit tests for organizer.rules (Pass 2B fast heuristic OCR classification)."""
 
 from organizer.config import load_config
-from organizer.rules import apply_fast_rules
+from organizer.rules import apply_fast_rules, match_filename_rules
 
 
 def test_quran_hadith_english_and_arabic_with_diacritics() -> None:
@@ -107,3 +107,16 @@ def test_ambiguous_quotes_and_memes_defer_to_vlm() -> None:
     assert apply_fast_rules("Stay hungry, stay foolish.", cfg) is None
     assert apply_fast_rules("When the code compiles on the first try", cfg) is None
     assert apply_fast_rules("", cfg) is None
+
+
+def test_nvidia_game_overlay_filename_rule() -> None:
+    cfg = load_config()
+
+    m = match_filename_rules("007 First Light Screenshot 2026.06.08 - 15.34.55.03.png", cfg)
+    assert m is not None
+    assert m.primary_label == "games"
+    assert m.game_title == "007 First Light"
+    assert m.confidence >= 0.95
+
+    assert match_filename_rules("Desktop Screenshot 2026.06.08 - 15.34.55.03.png", cfg) is None
+    assert match_filename_rules("Screenshot (93).png", cfg) is None
