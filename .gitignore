@@ -1,0 +1,71 @@
+# === HARD PRIVACY & SAFETY RULES ===
+# NEVER commit personal photos, enrollment faces, databases, or exported folders.
+data/
+sorted/
+exports/
+manifests/
+
+# Databases (SQLite + WAL/SHM journal files)
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+
+# Accidental raw image files anywhere in the repo
+*.jpg
+*.jpeg
+*.JPG
+*.JPEG
+*.png
+*.PNG
+*.webp
+*.WEBP
+*.heic
+*.HEIC
+*.heif
+*.HEIF
+*.bmp
+*.tiff
+*.tif
+*.raw
+*.cr2
+*.nef
+*.arw
+*.dng
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# Python caches & build artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Local model caches / weights (if downloaded locally)
+models/
+.insightface/
+.EasyOCR/
+
+# Secrets & environment files
+.env
+.env.*
+*.log
+
+# OS & Editor clutter
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
