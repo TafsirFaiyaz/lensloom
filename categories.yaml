@@ -44,6 +44,7 @@ defaults:
   vlm_timeout_seconds: 90
   vlm_keep_alive: "0s"  # Immediately unload from 8 GB VRAM after batch/pass
   anime_title_min_confidence: 0.65
+  game_title_min_confidence: 0.65
 
 # Deterministic priority order used to pick a single `primary_label` when an
 # image receives multiple tags. Higher in the list = higher priority.
@@ -56,6 +57,7 @@ priority:
   - code_ui
   - notes_study
   - anime
+  - games
   - memes
   - quotes
   - chats_web
@@ -84,7 +86,7 @@ social_tags:
 
 # Allowed placeholders in export_template strings:
 #   {primary}, {year}, {month}, {year_month}, {location_country},
-#   {location_city}, {event_id}, {social_tag}, {anime_title}
+#   {location_city}, {event_id}, {social_tag}, {anime_title}, {game_title}
 
 categories:
   me:
@@ -166,6 +168,14 @@ categories:
     confidence_threshold: 0.70
     export_template: "{primary}/{anime_title}"
     hotkey: "a"
+
+  games:
+    display_name: "Games"
+    description: "Video game screenshots, gameplay frames, game HUDs/menus, character screens, box art, or game reviews."
+    is_real_photo: false
+    confidence_threshold: 0.70
+    export_template: "{primary}/{game_title}"
+    hotkey: "g"
 
   chats_web:
     display_name: "Chats & Web"
