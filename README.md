@@ -42,7 +42,7 @@ pytest
 ## Roadmap
 
 - [x] **Milestone 1:** Repo bootstrap, strict `.gitignore`, `categories.yaml`, config validator & tests
-- [ ] **Milestone 2:** SQLite + FTS5 schema & Pass 0 ingestion (EXIF, offline geo, event clustering, pHash bursts, blur)
+- [x] **Milestone 2:** SQLite + FTS5 schema & Pass 0 ingestion (EXIF, offline geo, event clustering, pHash bursts, blur)
 - [ ] **Milestone 3:** Pass 1 offline face enrollment & matching (`InsightFace`)
 - [ ] **Milestone 4:** Pass 2 & 3 pipeline (`EasyOCR`, fast rules, `Ollama qwen2.5vl:3b`, VRAM-safe orchestrator)
 - [ ] **Milestone 5:** Safe templated exporter & manifest-backed undo
