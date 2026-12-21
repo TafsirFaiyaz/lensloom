@@ -89,6 +89,22 @@ def test_dry_run_preview_templates_and_collision_handling(tmp_path: Path) -> Non
     with_review = plan_export(db, dest, cfg, include_review=True)
     assert len(with_review) == 3
 
+    # Anime uses {primary}/{anime_title} by default!
+    p4 = _create_image(tmp_path / "anime" / "ep1.png", (250, 120, 180))
+    db.upsert_image(
+        {
+            "file_path": str(p4),
+            "sha256": "1111222233334444",
+            "year_month": "2026-12",
+            "pred_label": "anime",
+            "anime_title": "Wistoria: Wand and Sword",
+            "status": "auto",
+        }
+    )
+    anime_plan = plan_export(db, dest, cfg, categories=["anime"])
+    assert len(anime_plan) == 1
+    assert Path(anime_plan[0].dest_path).parent == (dest / "anime" / "Wistoria_ Wand and Sword").resolve()
+
 
 def test_hardlink_export_manifest_and_undo_preserves_original(tmp_path: Path) -> None:
     db = Database(tmp_path / "hardlink.db")

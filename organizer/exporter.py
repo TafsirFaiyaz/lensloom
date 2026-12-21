@@ -93,6 +93,7 @@ def build_template_context(row: dict[str, Any], config: OrganizerConfig) -> dict
         "location_city": sanitize_path_segment(row.get("location_city"), "Unknown"),
         "event_id": sanitize_path_segment(row.get("event_id"), "No_Event"),
         "social_tag": sanitize_path_segment(row.get("social_tag"), "untagged"),
+        "anime_title": sanitize_path_segment(row.get("anime_title"), "Unknown"),
     }
 
 
