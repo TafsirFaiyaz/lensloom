@@ -19,8 +19,8 @@ opencv-python-headless>=4.10
 reverse_geocoder>=1.5.1,<2.0
 
 # --- Pass 1: Offline Face Recognition (Milestone 3) ---
-insightface>=0.7.3,<0.8
-onnxruntime-gpu>=1.19,<2.0
+insightface>=0.7.3
+onnxruntime-gpu>=1.19
 
 # --- Pass 2: Offline Multilingual OCR (Milestone 4) ---
 easyocr>=1.7.2,<2.0
