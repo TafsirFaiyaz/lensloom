@@ -315,7 +315,7 @@ def _query_filtered_images(
         where.append("images.status != 'error'")
         where.append("images.manual_label IS NULL")
         where.append(
-            "(images.status = 'review' OR (images.confidence IS NOT NULL AND images.confidence < ?))"
+            "(images.status = 'review' OR (images.status != 'pending' AND images.confidence IS NOT NULL AND images.confidence < ?))"
         )
         params.append(confidence_threshold)
     elif status:
@@ -514,7 +514,7 @@ def create_app(
     thumbs_dir: str | Path = "data/thumbs",
     manifests_dir: str | Path = "manifests",
 ) -> FastAPI:
-    app = FastAPI(title="LensLoom", version="1.0.0")
+    app = FastAPI(title="LensLoom", version="1.0.1")
     cfg_path = Path(config_path)
     state: dict[str, Any] = {
         "db": Database(db_path),

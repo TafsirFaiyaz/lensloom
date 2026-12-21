@@ -193,11 +193,13 @@ def test_run_pass1_classifies_social_tags_people_and_defers_stripped_unknowns(tm
     assert friends["social_tag"] == "others_only"
     assert friends["status"] == "auto"
 
-    # EXIF-stripped unknown face stays 'pending' so Pass 2/3 can check if it's a meme
+    # EXIF-stripped unknown face stays 'pending' with pred_label=None so anime/memes
+    # never pollute the Review Queue as false 'others' before Pass 2/3 VLM runs
     meme = db.get_by_path(p_meme_face)
     assert meme is not None
     assert meme["face_count"] == 1
     assert meme["social_tag"] == "others_only"
+    assert meme["pred_label"] is None
     assert meme["status"] == "pending"
 
     scenery = db.get_by_path(p_scenery)

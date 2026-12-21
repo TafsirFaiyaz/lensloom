@@ -556,20 +556,22 @@ class FaceEngine:
                 needs_downstream=False,
             )
 
-        # EXIF-stripped image with unknown faces (could be friends on WhatsApp OR a meme/poster).
-        # Defer final verdict to Pass 2/3 while storing face_count & social_tag.
+        # EXIF-stripped image with unknown faces (could be friends on WhatsApp,
+        # OR anime characters, memes, or movie posters). Leave pred_label unset
+        # so it stays pending for Pass 2/3 VLM without polluting the Review Queue
+        # with a false 'others' label!
         return FaceAnalysisResult(
             face_count=face_count,
             has_me=False,
             me_similarity=rounded_me_sim,
             people_tags=people_tags,
             social_tag=social_tag,
-            pred_label="others",
-            tags=["others"],
-            confidence=0.60,
+            pred_label=None,
+            tags=[],
+            confidence=None,
             reason=(
                 f"Detected {face_count} unknown face(s) in EXIF-stripped image; "
-                "deferring to OCR/VLM to distinguish real photo from meme/screenshot."
+                "deferring to OCR/VLM to distinguish real photo from anime/meme/screenshot."
             ),
             needs_downstream=True,
         )
