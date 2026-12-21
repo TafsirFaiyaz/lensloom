@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LensLoom — Offline Privacy-First Image Organizer</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-logo" aria-hidden="true">LL</div>
+      <div>
+        <div class="brand-title">LensLoom</div>
+        <div class="brand-sub">100% Local · Read-Only Source</div>
+      </div>
+    </div>
+
+    <nav class="tabs" role="tablist">
+      <button class="tab-btn active" data-tab="gallery" role="tab">Gallery</button>
+      <button class="tab-btn" data-tab="review" role="tab">
+        Review Queue <span class="badge badge-warn" id="reviewCountBadge">0</span>
+      </button>
+      <button class="tab-btn" data-tab="calibration" role="tab">Face Calibration</button>
+    </nav>
+
+    <div class="search-wrap">
+      <input
+        id="searchInput"
+        type="search"
+        placeholder="Search OCR text, cities, tags, reasons (FTS5)..."
+        autocomplete="off"
+      />
+    </div>
+
+    <div class="topbar-actions">
+      <button id="openScanBtn" class="btn btn-secondary">Scan Folder</button>
+      <button id="openExportBtn" class="btn btn-primary">Export &amp; Undo</button>
+    </div>
+  </header>
+
+  <!-- Live Scan Progress Banner -->
+  <section id="progressBanner" class="progress-banner hidden">
+    <div class="progress-row">
+      <span id="progressStage" class="progress-stage">Scanning</span>
+      <span id="progressText" class="progress-text">Preparing...</span>
+      <span id="progressPct" class="progress-pct">0%</span>
+    </div>
+    <div class="progress-track">
+      <div id="progressFill" class="progress-fill" style="width: 0%"></div>
+    </div>
+  </section>
+
+  <!-- Collapsible Scan Drawer -->
+  <section id="scanDrawer" class="scan-drawer hidden">
+    <div class="scan-drawer-inner">
+      <div class="scan-field grow">
+        <label for="scanFolderInput">Source Photo Folder (Read-Only)</label>
+        <div class="input-row">
+          <input id="scanFolderInput" type="text" placeholder="e.g. D:\Photos\CameraRoll" />
+          <button id="browseFolderBtn" class="btn btn-secondary" type="button">Browse…</button>
+        </div>
+      </div>
+      <div class="scan-field">
+        <label>Passes (Sequential 8 GB VRAM-Safe)</label>
+        <div class="pass-checks">
+          <label><input type="checkbox" class="pass-check" value="0" checked /> 0: Ingest</label>
+          <label><input type="checkbox" class="pass-check" value="1" checked /> 1: Faces</label>
+          <label><input type="checkbox" class="pass-check" value="2" checked /> 2: OCR</label>
+          <label><input type="checkbox" class="pass-check" value="3" checked /> 3: VLM</label>
+        </div>
+      </div>
+      <div class="scan-field">
+        <label>&nbsp;</label>
+        <div class="input-row">
+          <label class="inline-check"><input id="scanGpuCheck" type="checkbox" checked /> GPU</label>
+          <button id="startScanBtn" class="btn btn-primary" type="button">Start Scan</button>
+          <button id="closeScanBtn" class="btn btn-ghost" type="button">Close</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Main Workspace -->
+  <main class="workspace">
+    <!-- Multi-Filter Sidebar (Gallery) -->
+    <aside id="sidebar" class="sidebar">
+      <div class="sidebar-header">
+        <span>Filters</span>
+        <button id="clearFiltersBtn" class="link-btn" type="button">Reset all</button>
+      </div>
+
+      <div class="filter-section">
+        <div class="filter-title">Categories</div>
+        <div id="categoryList" class="category-list"></div>
+      </div>
+
+      <div class="filter-section">
+        <div class="filter-title">Quality &amp; Integrity</div>
+        <div class="toggle-group">
+          <label class="toggle-item">
+            <input type="checkbox" id="toggleBlurry" />
+            <span>Blurry</span>
+            <span class="count" id="blurryCount">0</span>
+          </label>
+          <label class="toggle-item">
+            <input type="checkbox" id="toggleBursts" />
+            <span>Burst Groups</span>
+            <span class="count" id="burstCount">0</span>
+          </label>
+          <label class="toggle-item">
+            <input type="checkbox" id="toggleDuplicates" />
+            <span>Exact Duplicates</span>
+            <span class="count" id="dupCount">0</span>
+          </label>
+        </div>
+      </div>
+
+      <div class="filter-section">
+        <div class="filter-title">Location (Offline GPS)</div>
+        <select id="filterCountry"><option value="">All Countries</option></select>
+        <select id="filterCity"><option value="">All Cities</option></select>
+      </div>
+
+      <div class="filter-section">
+        <div class="filter-title">Time &amp; Auto-Trips</div>
+        <select id="filterMonth"><option value="">All Months</option></select>
+        <select id="filterEvent"><option value="">All Trips / Events</option></select>
+      </div>
+
+      <div class="filter-section">
+        <div class="filter-title">People &amp; Social</div>
+        <select id="filterSocial">
+          <option value="">All Social Types</option>
+          <option value="solo_me">Solo Me</option>
+          <option value="group_with_me">Group with Me</option>
+          <option value="others_only">Others Only</option>
+          <option value="no_people">No People</option>
+        </select>
+        <select id="filterPerson"><option value="">All Named People</option></select>
+      </div>
+
+      <div class="filter-section">
+        <div class="filter-title">Scene Context</div>
+        <select id="filterScene"><option value="">All Scene Tags</option></select>
+      </div>
+    </aside>
+
+    <!-- Main View Panels -->
+    <section class="content">
+      <!-- Tab 1: Gallery -->
+      <div id="viewGallery" class="view active">
+        <div class="view-toolbar">
+          <div id="galleryStats" class="stats-text">0 images</div>
+          <div id="activeFilterChips" class="chips"></div>
+        </div>
+        <div id="galleryGrid" class="gallery-grid"></div>
+        <div id="galleryEmpty" class="empty-state hidden">
+          <h3>No images match your current filters</h3>
+          <p>Click <strong>Scan Folder</strong> above to index a photo directory read-only, or reset filters.</p>
+        </div>
+        <div class="pagination-row">
+          <button id="loadMoreBtn" class="btn btn-secondary hidden" type="button">Load More</button>
+        </div>
+      </div>
+
+      <!-- Tab 2: Review Queue -->
+      <div id="viewReview" class="view hidden">
+        <div class="view-toolbar">
+          <div id="reviewStats" class="stats-text">Review Queue</div>
+          <div class="hint-text">Keyboard shortcuts: <code>1–9</code>, <code>0</code> to assign category · <code>← / →</code> to skip</div>
+        </div>
+        <div id="reviewStage" class="review-stage"></div>
+        <div id="reviewEmpty" class="empty-state hidden">
+          <h3>Review Queue is clear</h3>
+          <p>All classified images are above the confidence threshold or manually verified.</p>
+        </div>
+      </div>
+
+      <!-- Tab 3: Face Calibration -->
+      <div id="viewCalibration" class="view hidden">
+        <div class="calibration-bar">
+          <div class="cal-slider-wrap">
+            <label for="thresholdSlider">
+              <code>me_similarity_threshold</code>:
+              <strong id="thresholdVal">0.42</strong>
+            </label>
+            <input id="thresholdSlider" type="range" min="0.20" max="0.75" step="0.01" value="0.42" />
+            <span id="calPreviewCounts" class="stats-text">0 ME / 0 OTHERS</span>
+          </div>
+          <button id="applyThresholdBtn" class="btn btn-primary" type="button">Save &amp; Apply Threshold</button>
+        </div>
+        <div id="calibrationGrid" class="calibration-grid"></div>
+        <div id="calibrationEmpty" class="empty-state hidden">
+          <h3>No face similarity scores yet</h3>
+          <p>Add 5–10 reference selfies into <code>data/me_refs/</code> and run Pass 1 to calibrate face matching.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Image Detail Lightbox Modal -->
+  <div id="lightboxModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" data-close="lightboxModal"></div>
+    <div class="modal-card modal-wide">
+      <div class="modal-header">
+        <h3 id="lbTitle">Image Details</h3>
+        <button class="btn btn-ghost" data-close="lightboxModal" type="button">✕</button>
+      </div>
+      <div class="lightbox-body">
+        <div class="lightbox-img-wrap">
+          <img id="lbImage" alt="Full preview" />
+        </div>
+        <div class="lightbox-meta" id="lbMeta"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Export & Undo Modal -->
+  <div id="exportModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" data-close="exportModal"></div>
+    <div class="modal-card modal-wide">
+      <div class="modal-header">
+        <h3>Safe Export &amp; Undo</h3>
+        <button class="btn btn-ghost" data-close="exportModal" type="button">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="export-form-grid">
+          <div>
+            <label for="exportDestInput">Destination Folder</label>
+            <input id="exportDestInput" type="text" value="sorted" />
+          </div>
+          <div>
+            <label for="exportModeSelect">Export Mode</label>
+            <select id="exportModeSelect">
+              <option value="hardlink">Hardlink (Zero extra space, source untouched)</option>
+              <option value="symlink">Symlink (Pointer link)</option>
+              <option value="copy">Copy (Duplicate files safely)</option>
+              <option value="move">Move (Relocate files — reversible via Undo)</option>
+            </select>
+          </div>
+          <div class="span-2">
+            <label for="exportTemplateInput">Folder Template Override (leave empty for per-category defaults in categories.yaml)</label>
+            <input id="exportTemplateInput" type="text" placeholder="e.g. {primary}/{year}/{location_city}" />
+            <div class="template-chips">
+              <button type="button" class="chip-btn" data-tpl="{primary}">{primary}</button>
+              <button type="button" class="chip-btn" data-tpl="{year}">{year}</button>
+              <button type="button" class="chip-btn" data-tpl="{year_month}">{year_month}</button>
+              <button type="button" class="chip-btn" data-tpl="{location_country}">{location_country}</button>
+              <button type="button" class="chip-btn" data-tpl="{location_city}">{location_city}</button>
+              <button type="button" class="chip-btn" data-tpl="{event_id}">{event_id}</button>
+              <button type="button" class="chip-btn" data-tpl="{social_tag}">{social_tag}</button>
+            </div>
+          </div>
+          <div class="span-2 export-checks">
+            <label><input type="checkbox" id="exportIncludeReview" /> Include Review Queue items</label>
+            <label><input type="checkbox" id="exportIncludeExported" /> Include previously exported items</label>
+          </div>
+        </div>
+
+        <div class="export-actions">
+          <button id="previewExportBtn" class="btn btn-secondary" type="button">Preview Paths (Dry-Run)</button>
+          <button id="runExportBtn" class="btn btn-primary" type="button">Execute Export</button>
+          <button id="undoExportBtn" class="btn btn-danger" type="button">Undo Last Export</button>
+        </div>
+
+        <div id="exportStatusMsg" class="status-banner hidden"></div>
+
+        <div class="export-preview-wrap">
+          <h4>Dry-Run Preview <span id="previewCountLabel"></span></h4>
+          <div id="exportPreviewList" class="preview-list">
+            <div class="muted">Click "Preview Paths (Dry-Run)" to inspect exact destination folders before writing anything.</div>
+          </div>
+        </div>
+
+        <div class="export-runs-wrap">
+          <h4>Recent Export Runs</h4>
+          <div id="exportRunsList" class="runs-list"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>
