@@ -801,19 +801,29 @@ function subscribeScanProgress() {
 
   const es = new EventSource("/api/scan/events");
   state.scanEventSource = es;
+  let lastLiveRefresh = 0;
 
   es.onmessage = async (ev) => {
     const snap = JSON.parse(ev.data);
-    $("progressStage").textContent = snap.stage;
+    const stepStr = snap.total > 0 ? ` (${snap.current}/${snap.total})` : "";
+    $("progressStage").textContent = `${snap.stage}${stepStr}`;
     $("progressText").textContent = snap.message;
     $("progressPct").textContent = `${Math.round(snap.percent || 0)}%`;
     $("progressFill").style.width = `${Math.round(snap.percent || 0)}%`;
+
+    const now = Date.now();
+    if (snap.running && now - lastLiveRefresh > 4000) {
+      lastLiveRefresh = now;
+      refreshFilters().catch(() => {});
+    }
 
     if (!snap.running) {
       es.close();
       state.scanEventSource = null;
       if (snap.stage === "done") {
-        showToast("Scan & classification complete!");
+        const p3 = snap.summary && snap.summary.pass3;
+        const errNote = p3 && p3.errors > 0 ? ` (${p3.errors} VLM errors — click Classify Pending to retry)` : "";
+        showToast(`Scan & classification complete!${errNote}`);
         await refreshFilters();
         if (state.tab === "gallery") await loadGallery(true);
         if (state.tab === "review") await loadReviewQueue();

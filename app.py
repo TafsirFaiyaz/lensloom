@@ -548,7 +548,7 @@ def create_app(
     thumbs_dir: str | Path = "data/thumbs",
     manifests_dir: str | Path = "manifests",
 ) -> FastAPI:
-    app = FastAPI(title="LensLoom", version="1.3.0")
+    app = FastAPI(title="LensLoom", version="1.3.1")
     cfg_path = Path(config_path)
     state: dict[str, Any] = {
         "db": Database(db_path),
