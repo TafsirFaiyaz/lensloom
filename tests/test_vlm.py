@@ -12,11 +12,7 @@ from organizer.vlm import (
     OllamaVlmBackend,
     VlmEngine,
     parse_json_payload,
-    sanitize_anime_title,
-    sanitize_game_title,
-    validate_anime_response,
     validate_classification_response,
-    validate_game_response,
     validate_scene_response,
 )
 
@@ -148,49 +144,6 @@ def test_ollama_http_mock_health_classify_and_unload(tmp_path: Path) -> None:
         body for _, path, body in calls if path == "/api/generate" and body and body.get("keep_alive") == 0
     ]
     assert len(unload_calls) == 1
-
-
-def test_anime_title_validation_and_hallucination_guard() -> None:
-    assert sanitize_anime_title("Frieren: Beyond Journey's End - Episode 14") == "Frieren: Beyond Journey's End"
-    assert sanitize_anime_title("Unknown") == "Unknown"
-    assert sanitize_anime_title("anime screenshot") == "Unknown"
-
-    confident = validate_anime_response(
-        {
-            "anime_title": "Jujutsu Kaisen Ep. 12",
-            "characters": ["Gojo Satoru"],
-            "confidence": 0.88,
-            "reason": "Distinctive white hair and blindfold.",
-        },
-        min_confidence=0.65,
-    )
-    assert confident.anime_title == "Jujutsu Kaisen"
-    assert confident.characters == ["Gojo Satoru"]
-
-    # Low-confidence guess must safely collapse to "Unknown" (never hallucinate)
-    unsure = validate_anime_response(
-        {"anime_title": "Naruto", "confidence": 0.42, "reason": "Guessing."},
-        min_confidence=0.65,
-    )
-    assert unsure.anime_title == "Unknown"
-
-
-def test_game_title_validation_and_hallucination_guard() -> None:
-    assert sanitize_game_title("The Legend of Zelda: Ocarina of Time (1998)") == "The Legend of Zelda: Ocarina of Time"
-    assert sanitize_game_title("Elden Ring [PS5]") == "Elden Ring"
-    assert sanitize_game_title("video game") == "Unknown"
-
-    confident = validate_game_response(
-        {"game_title": "Hollow Knight (PC)", "confidence": 0.92, "reason": "Distinctive HUD."},
-        min_confidence=0.65,
-    )
-    assert confident.game_title == "Hollow Knight"
-
-    unsure = validate_game_response(
-        {"game_title": "Minecraft", "confidence": 0.30, "reason": "Unsure."},
-        min_confidence=0.65,
-    )
-    assert unsure.game_title == "Unknown"
 
 
 def test_ollama_backend_resets_poisoned_runner_on_500_and_recovers(tmp_path: Path) -> None:

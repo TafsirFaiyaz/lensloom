@@ -115,7 +115,6 @@ def test_nvidia_game_overlay_filename_rule() -> None:
     m = match_filename_rules("007 First Light Screenshot 2026.06.08 - 15.34.55.03.png", cfg)
     assert m is not None
     assert m.primary_label == "games"
-    assert m.game_title == "007 First Light"
     assert m.confidence >= 0.95
 
     assert match_filename_rules("Desktop Screenshot 2026.06.08 - 15.34.55.03.png", cfg) is None

@@ -90,7 +90,7 @@ def test_dry_run_preview_templates_and_collision_handling(tmp_path: Path) -> Non
     with_review = plan_export(db, dest, cfg, include_review=True)
     assert len(with_review) == 3
 
-    # Anime uses {primary}/{anime_title} by default!
+    # Anime & Games export cleanly into flat anime/ and games/ folders (no sub-folders)
     p4 = _create_image(tmp_path / "anime" / "ep1.png", (250, 120, 180))
     db.upsert_image(
         {
@@ -98,15 +98,13 @@ def test_dry_run_preview_templates_and_collision_handling(tmp_path: Path) -> Non
             "sha256": "1111222233334444",
             "year_month": "2026-12",
             "pred_label": "anime",
-            "anime_title": "Wistoria: Wand and Sword",
             "status": "auto",
         }
     )
     anime_plan = plan_export(db, dest, cfg, categories=["anime"])
     assert len(anime_plan) == 1
-    assert Path(anime_plan[0].dest_path).parent == (dest / "anime" / "Wistoria_ Wand and Sword").resolve()
+    assert Path(anime_plan[0].dest_path).parent == (dest / "anime").resolve()
 
-    # Games use {primary}/{game_title} by default!
     p5 = _create_image(tmp_path / "games" / "zelda.png", (120, 220, 90))
     db.upsert_image(
         {
@@ -114,13 +112,12 @@ def test_dry_run_preview_templates_and_collision_handling(tmp_path: Path) -> Non
             "sha256": "5555666677778888",
             "year_month": "2026-12",
             "pred_label": "games",
-            "game_title": "The Legend of Zelda: Ocarina of Time",
             "status": "auto",
         }
     )
     game_plan = plan_export(db, dest, cfg, categories=["games"])
     assert len(game_plan) == 1
-    assert Path(game_plan[0].dest_path).parent == (dest / "games" / "The Legend of Zelda_ Ocarina of Time").resolve()
+    assert Path(game_plan[0].dest_path).parent == (dest / "games").resolve()
 
 
 def test_hardlink_export_manifest_and_undo_preserves_original(tmp_path: Path) -> None:
@@ -288,7 +285,6 @@ def test_in_place_same_folder_organize_idempotent_and_full_undo(tmp_path: Path) 
             "sha256": "1111aaaa",
             "year_month": "2026-12",
             "pred_label": "games",
-            "game_title": "Ocarina of Time",
             "status": "auto",
         }
     )
@@ -298,7 +294,6 @@ def test_in_place_same_folder_organize_idempotent_and_full_undo(tmp_path: Path) 
             "sha256": "2222bbbb",
             "year_month": "2026-12",
             "pred_label": "anime",
-            "anime_title": "Wistoria",
             "status": "auto",
         }
     )
@@ -335,8 +330,8 @@ def test_in_place_same_folder_organize_idempotent_and_full_undo(tmp_path: Path) 
     assert res.requested_mode == "move"
     assert res.errors == 0
 
-    expected_game = folder / "games" / "Ocarina of Time" / "zelda.png"
-    expected_anime = folder / "anime" / "Wistoria" / "wistoria.png"
+    expected_game = folder / "games" / "zelda.png"
+    expected_anime = folder / "anime" / "wistoria.png"
     expected_code = folder / "code_ui" / "2026-12" / "terminal.png"
     assert expected_game.is_file()
     assert expected_anime.is_file()
