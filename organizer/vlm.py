@@ -12,6 +12,7 @@ import io
 import json
 import logging
 import re
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Protocol
@@ -40,6 +41,14 @@ class VlmClassification:
 @dataclass(frozen=True)
 class VlmSceneResult:
     scene_tags: list[str]
+    reason: str
+
+
+@dataclass(frozen=True)
+class VlmAnimeResult:
+    anime_title: str
+    confidence: float
+    characters: list[str]
     reason: str
 
 
@@ -176,10 +185,24 @@ class OllamaVlmBackend:
                 "num_predict": 320,
             },
         }
-        resp = self._client.post(f"{self.base_url}/api/generate", json=body)
-        resp.raise_for_status()
-        data = resp.json()
-        return parse_json_payload(str(data.get("response", "")))
+        last_exc: Exception | None = None
+        for attempt in range(2):
+            resp = self._client.post(f"{self.base_url}/api/generate", json=body)
+            if resp.status_code >= 500 and attempt == 0:
+                time.sleep(0.6)
+                continue
+            try:
+                resp.raise_for_status()
+                data = resp.json()
+                return parse_json_payload(str(data.get("response", "")))
+            except Exception as exc:
+                last_exc = exc
+                if attempt == 0:
+                    time.sleep(0.4)
+                    continue
+                raise
+        assert last_exc is not None
+        raise last_exc
 
     def unload(self) -> None:
         """Explicitly evict the VLM from 8 GB VRAM via ``keep_alive: 0``."""
@@ -259,6 +282,92 @@ def build_scene_prompt(config: OrganizerConfig) -> str:
         f"Select 1 to 4 applicable tags strictly from this list: [{scene_vocab}].\n"
         "Respond ONLY with valid JSON:\n"
         '{"scene_tags": ["..."], "reason": "<brief 1-sentence scene summary>"}'
+    )
+
+
+def build_anime_title_prompt(*, ocr_text: str = "", file_name: str = "") -> str:
+    """Prompt local VLM to identify the anime/manga series title conservatively."""
+    snippet = (ocr_text or "").strip()[:400]
+    return (
+        "You are an offline anime & manga screenshot identifier.\n"
+        "Look closely at the characters, art style, outfits, and subtitles to identify which "
+        "anime or manga series this image is from.\n\n"
+        "Context clues:\n"
+        f"- file_name: {json.dumps(file_name, ensure_ascii=False)}\n"
+        f"- subtitle_or_ocr_text: {json.dumps(snippet, ensure_ascii=False)}\n\n"
+        "Strict rules:\n"
+        "- Return the concise official English or widely known Romaji series title ONLY "
+        "(do NOT include episode numbers, seasons, or extra commentary).\n"
+        "- If you are NOT genuinely confident which anime series this is from, set "
+        '"anime_title" to "Unknown" and confidence below 0.50. NEVER guess a random popular anime.\n\n'
+        "Respond ONLY with valid JSON:\n"
+        "{\n"
+        '  "anime_title": "<Official Series Name or Unknown>",\n'
+        '  "characters": ["<recognized character names if sure, else []>"],\n'
+        '  "confidence": 0.0,\n'
+        '  "reason": "<brief visual clue explaining the identification>"\n'
+        "}"
+    )
+
+
+_GENERIC_ANIME_TITLES: frozenset[str] = frozenset(
+    {
+        "",
+        "unknown",
+        "none",
+        "null",
+        "n/a",
+        "na",
+        "anime",
+        "manga",
+        "anime screenshot",
+        "unidentified",
+        "not sure",
+        "unsure",
+        "other",
+    }
+)
+
+
+def sanitize_anime_title(raw_title: str | None) -> str:
+    """Normalize an anime title string or return ``'Unknown'`` if empty/generic."""
+    text = str(raw_title or "").strip().strip('"').strip("'").strip()
+    # Strip trailing episode markers like " - Episode 12" or " Ep. 4"
+    text = re.sub(r"[\s\-–:|]+(?:episode|ep\.?)\s*\d+.*$", "", text, flags=re.IGNORECASE).strip()
+    if text.lower() in _GENERIC_ANIME_TITLES or len(text) < 2:
+        return "Unknown"
+    return text[:100]
+
+
+def validate_anime_response(
+    raw: dict[str, Any],
+    *,
+    min_confidence: float = 0.65,
+) -> VlmAnimeResult:
+    title = sanitize_anime_title(raw.get("anime_title"))
+    try:
+        conf = float(raw.get("confidence", 0.0))
+    except (TypeError, ValueError):
+        conf = 0.0
+    conf = round(max(0.0, min(1.0, conf)), 3)
+
+    if title == "Unknown" or conf < min_confidence:
+        title = "Unknown"
+
+    chars: list[str] = []
+    raw_chars = raw.get("characters")
+    if isinstance(raw_chars, list):
+        for c in raw_chars:
+            val = str(c).strip()
+            if val and val.lower() not in {"unknown", "none", "n/a"} and val not in chars:
+                chars.append(val[:60])
+
+    reason = str(raw.get("reason") or "").strip()[:300]
+    return VlmAnimeResult(
+        anime_title=title,
+        confidence=conf,
+        characters=chars[:6],
+        reason=reason,
     )
 
 
@@ -396,11 +505,29 @@ class VlmEngine:
         raw = self.backend.generate_json(prompt, b64)
         return validate_scene_response(raw, self.config)
 
+    def identify_anime_title(
+        self,
+        file_path: Path,
+        *,
+        ocr_text: str = "",
+    ) -> VlmAnimeResult:
+        b64 = encode_resized_image_b64(
+            file_path,
+            max_dim=self.config.defaults.vlm_max_image_dim,
+        )
+        prompt = build_anime_title_prompt(ocr_text=ocr_text, file_name=file_path.name)
+        raw = self.backend.generate_json(prompt, b64)
+        return validate_anime_response(
+            raw,
+            min_confidence=self.config.defaults.anime_title_min_confidence,
+        )
+
 
 @dataclass
 class Pass3Summary:
     classified: int = 0
     scene_tagged: int = 0
+    anime_identified: int = 0
     auto_resolved: int = 0
     sent_to_review: int = 0
     skipped: int = 0
@@ -443,7 +570,16 @@ def run_pass3(
             if cfg.is_real_photo(eff) and (force or not loads_json_list(r.get("scene_tags_json"))):
                 to_scene_tag.append(r)
 
-    total_work = len(to_classify) + len(to_scene_tag)
+    to_identify_anime = [
+        r
+        for r in all_rows
+        if int(r["id"]) not in classify_ids
+        and str(r.get("effective_label") or "") == "anime"
+        and str(r.get("anime_title_source") or "none") != "manual"
+        and (force or str(r.get("anime_title_source") or "none") == "none")
+    ]
+
+    total_work = len(to_classify) + len(to_scene_tag) + len(to_identify_anime)
     summary.skipped = max(0, len(all_rows) - len(to_classify))
     if total_work == 0:
         return summary
@@ -457,6 +593,7 @@ def run_pass3(
             return summary
 
         step = 0
+        newly_classified_anime: list[dict[str, Any]] = []
         # 1. Full classification for pending / unresolved items.
         for row in to_classify:
             step += 1
@@ -503,6 +640,8 @@ def run_pass3(
                 model_version=f"ollama:{cfg.defaults.vlm_model}",
             )
             summary.classified += 1
+            if res.primary_label == "anime" and str(row.get("anime_title_source") or "none") != "manual":
+                newly_classified_anime.append(row)
 
         # 2. Lightweight scene tagging for already-classified real photos (me/others/scenery).
         for row in to_scene_tag:
@@ -527,5 +666,35 @@ def run_pass3(
                     scene_tags_json=dumps_json_list(scene_res.scene_tags),
                 )
                 summary.scene_tagged += 1
+
+        # 3. Offline anime series title identification for all anime images.
+        anime_queue = to_identify_anime + newly_classified_anime
+        total_with_anime = total_work + len(newly_classified_anime)
+        for row in anime_queue:
+            step += 1
+            file_path = Path(str(row["file_path"]))
+            if progress_cb is not None:
+                progress_cb(min(step, total_with_anime), total_with_anime, f"Identifying anime: {file_path.name}")
+
+            if not file_path.is_file():
+                continue
+
+            try:
+                anime_res = engine.identify_anime_title(
+                    file_path,
+                    ocr_text=str(row.get("ocr_text") or ""),
+                )
+            except (UnidentifiedImageError, OSError, ValueError, httpx.HTTPError) as exc:
+                logger.warning("Pass 3 anime identification failed on %s: %s", file_path, exc)
+                summary.errors += 1
+                continue
+
+            db.update_image(
+                int(row["id"]),
+                anime_title=anime_res.anime_title,
+                anime_title_source="vlm",
+            )
+            if anime_res.anime_title != "Unknown":
+                summary.anime_identified += 1
 
     return summary

@@ -188,6 +188,7 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print(
                 f"  Pass 3: classified={summary.pass3.classified}, scene_tagged={summary.pass3.scene_tagged}, "
+                f"anime_identified={summary.pass3.anime_identified}, "
                 f"auto={summary.pass3.auto_resolved}, review={summary.pass3.sent_to_review}"
             )
     return 0

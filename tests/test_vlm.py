@@ -12,6 +12,8 @@ from organizer.vlm import (
     OllamaVlmBackend,
     VlmEngine,
     parse_json_payload,
+    sanitize_anime_title,
+    validate_anime_response,
     validate_classification_response,
     validate_scene_response,
 )
@@ -144,3 +146,28 @@ def test_ollama_http_mock_health_classify_and_unload(tmp_path: Path) -> None:
         body for _, path, body in calls if path == "/api/generate" and body and body.get("keep_alive") == 0
     ]
     assert len(unload_calls) == 1
+
+
+def test_anime_title_validation_and_hallucination_guard() -> None:
+    assert sanitize_anime_title("Frieren: Beyond Journey's End - Episode 14") == "Frieren: Beyond Journey's End"
+    assert sanitize_anime_title("Unknown") == "Unknown"
+    assert sanitize_anime_title("anime screenshot") == "Unknown"
+
+    confident = validate_anime_response(
+        {
+            "anime_title": "Jujutsu Kaisen Ep. 12",
+            "characters": ["Gojo Satoru"],
+            "confidence": 0.88,
+            "reason": "Distinctive white hair and blindfold.",
+        },
+        min_confidence=0.65,
+    )
+    assert confident.anime_title == "Jujutsu Kaisen"
+    assert confident.characters == ["Gojo Satoru"]
+
+    # Low-confidence guess must safely collapse to "Unknown" (never hallucinate)
+    unsure = validate_anime_response(
+        {"anime_title": "Naruto", "confidence": 0.42, "reason": "Guessing."},
+        min_confidence=0.65,
+    )
+    assert unsure.anime_title == "Unknown"
