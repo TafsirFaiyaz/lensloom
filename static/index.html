@@ -28,7 +28,7 @@
         </svg>
       </div>
       <div>
-        <div class="brand-title">LensLoom <span class="ver-tag">v1.1.0</span></div>
+        <div class="brand-title">LensLoom <span class="ver-tag">v1.2.0</span></div>
         <div class="brand-sub">100% Local · Read-Only Studio</div>
       </div>
     </div>
@@ -49,7 +49,7 @@
       <input
         id="searchInput"
         type="search"
-        placeholder="Search OCR text, cities, anime, tags, reasons…"
+        placeholder="Search OCR text, cities, anime, games, tags…"
         autocomplete="off"
       />
     </div>
@@ -169,6 +169,11 @@
       </div>
 
       <div class="filter-section">
+        <div class="filter-title">Game Titles</div>
+        <select id="filterGame"><option value="">All Games</option></select>
+      </div>
+
+      <div class="filter-section">
         <div class="filter-title">Scene Context</div>
         <select id="filterScene"><option value="">All Scene Tags</option></select>
       </div>
@@ -216,7 +221,7 @@
       <div id="viewReview" class="view hidden">
         <div class="view-toolbar">
           <div id="reviewStats" class="stats-text">Review Queue</div>
-          <div class="hint-text">Hotkeys: <code>1–9</code>, <code>0</code>, <code>A</code> (Anime), <code>C</code> (Chats), <code>W</code> (Art) · <code>← / →</code> skip</div>
+          <div class="hint-text">Hotkeys: <code>1–9</code>, <code>0</code>, <code>A</code> (Anime), <code>G</code> (Games), <code>C</code> (Chats), <code>W</code> (Art) · <code>← / →</code> skip</div>
         </div>
         <div id="reviewStage" class="review-stage"></div>
         <div id="reviewEmpty" class="empty-state hidden">
@@ -307,6 +312,7 @@
               <button type="button" class="chip-btn" data-tpl="{event_id}">{event_id}</button>
               <button type="button" class="chip-btn" data-tpl="{social_tag}">{social_tag}</button>
               <button type="button" class="chip-btn" data-tpl="{anime_title}">{anime_title}</button>
+              <button type="button" class="chip-btn" data-tpl="{game_title}">{game_title}</button>
             </div>
           </div>
           <div class="span-2 export-checks">

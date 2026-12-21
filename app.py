@@ -65,8 +65,10 @@ class ScanRequest(BaseModel):
 class LabelUpdateRequest(BaseModel):
     manual_label: str | None = None
     anime_title: str | None = None
+    game_title: str | None = None
     update_manual_label: bool = True
     update_anime_title: bool = False
+    update_game_title: bool = False
 
 
 class ThresholdUpdateRequest(BaseModel):
@@ -262,6 +264,8 @@ def _serialize_image(row: dict[str, Any], duplicate_hashes: set[str]) -> dict[st
         "scene_tags": loads_json_list(row.get("scene_tags_json")),
         "anime_title": row.get("anime_title") or "Unknown",
         "anime_title_source": row.get("anime_title_source") or "none",
+        "game_title": row.get("game_title") or "Unknown",
+        "game_title_source": row.get("game_title_source") or "none",
         "confidence": row.get("confidence"),
         "reason": row.get("reason") or "",
         "status": row.get("status") or "pending",
@@ -295,6 +299,7 @@ def _query_filtered_images(
     person: str | None = None,
     scene_tag: str | None = None,
     anime_title: str | None = None,
+    game_title: str | None = None,
     status: str | None = None,
     only_blurry: bool = False,
     only_bursts: bool = False,
@@ -357,6 +362,9 @@ def _query_filtered_images(
     if anime_title:
         where.append("images.anime_title = ?")
         params.append(anime_title)
+    if game_title:
+        where.append("images.game_title = ?")
+        params.append(game_title)
     if only_blurry:
         where.append("images.is_blurry = 1")
     if only_bursts:
@@ -405,7 +413,7 @@ def _compute_filters_summary(db: Database, config: OrganizerConfig) -> dict[str,
                 """
                 SELECT id, sha256, status, pred_label, manual_label, confidence,
                        location_country, location_city, year_month, event_id,
-                       social_tag, people_tags_json, scene_tags_json, anime_title,
+                       social_tag, people_tags_json, scene_tags_json, anime_title, game_title,
                        is_blurry, burst_group_id,
                        COALESCE(manual_label, pred_label, 'uncategorized') AS effective_label
                 FROM images
@@ -422,6 +430,7 @@ def _compute_filters_summary(db: Database, config: OrganizerConfig) -> dict[str,
     people: dict[str, int] = {}
     scenes: dict[str, int] = {}
     anime_titles: dict[str, int] = {}
+    game_titles: dict[str, int] = {}
 
     sha_counts: dict[str, int] = {}
     for r in rows:
@@ -485,6 +494,9 @@ def _compute_filters_summary(db: Database, config: OrganizerConfig) -> dict[str,
         if eff == "anime" or (r.get("anime_title") and r.get("anime_title") != "Unknown"):
             at = str(r.get("anime_title") or "Unknown")
             anime_titles[at] = anime_titles.get(at, 0) + 1
+        if eff == "games" or (r.get("game_title") and r.get("game_title") != "Unknown"):
+            gt = str(r.get("game_title") or "Unknown")
+            game_titles[gt] = game_titles.get(gt, 0) + 1
 
     categories_meta = [
         {
@@ -515,6 +527,7 @@ def _compute_filters_summary(db: Database, config: OrganizerConfig) -> dict[str,
         "people": sorted(people.items(), key=lambda x: (-x[1], x[0])),
         "scene_tags": sorted(scenes.items(), key=lambda x: (-x[1], x[0])),
         "anime_titles": sorted(anime_titles.items(), key=lambda x: (x[0] == "Unknown", -x[1], x[0])),
+        "game_titles": sorted(game_titles.items(), key=lambda x: (x[0] == "Unknown", -x[1], x[0])),
     }
 
 
@@ -528,7 +541,7 @@ def create_app(
     thumbs_dir: str | Path = "data/thumbs",
     manifests_dir: str | Path = "manifests",
 ) -> FastAPI:
-    app = FastAPI(title="LensLoom", version="1.1.0")
+    app = FastAPI(title="LensLoom", version="1.2.0")
     cfg_path = Path(config_path)
     state: dict[str, Any] = {
         "db": Database(db_path),
@@ -599,6 +612,7 @@ def create_app(
         person: str | None = None,
         scene_tag: str | None = None,
         anime_title: str | None = None,
+        game_title: str | None = None,
         status: str | None = None,
         only_blurry: bool = False,
         only_bursts: bool = False,
@@ -620,6 +634,7 @@ def create_app(
             person=person,
             scene_tag=scene_tag,
             anime_title=anime_title,
+            game_title=game_title,
             status=status,
             only_blurry=only_blurry,
             only_bursts=only_bursts,
@@ -717,6 +732,13 @@ def create_app(
                 db.update_image(image_id, anime_title=cleaned[:100], anime_title_source="manual")
             else:
                 db.update_image(image_id, anime_title="Unknown", anime_title_source="none")
+
+        if req.update_game_title:
+            cleaned = (req.game_title or "").strip()
+            if cleaned and cleaned.lower() != "unknown":
+                db.update_image(image_id, game_title=cleaned[:100], game_title_source="manual")
+            else:
+                db.update_image(image_id, game_title="Unknown", game_title_source="none")
 
         updated = db.get_by_id(image_id)
         assert updated is not None

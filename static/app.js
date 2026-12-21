@@ -14,6 +14,7 @@ const state = {
     person: "",
     scene_tag: "",
     anime_title: "",
+    game_title: "",
     only_blurry: false,
     only_bursts: false,
     only_duplicates: false,
@@ -40,6 +41,7 @@ const CATEGORY_COLORS = {
   notes_study: "#2dd4bf",
   code_ui: "#22d3ee",
   anime: "#f472b6",
+  games: "#a3e635",
   chats_web: "#67e8f9",
   scenery_objects: "#4ade80",
   wallpapers_art: "#c084fc",
@@ -152,6 +154,7 @@ function bindEvents() {
     ["filterPerson", "person"],
     ["filterScene", "scene_tag"],
     ["filterAnime", "anime_title"],
+    ["filterGame", "game_title"],
   ];
   for (const [elId, key] of selectMap) {
     $(elId).addEventListener("change", (e) => {
@@ -340,6 +343,7 @@ async function refreshFilters() {
   populateSelect("filterPerson", "All Named People", data.people, state.filters.person);
   populateSelect("filterScene", "All Scene Tags", data.scene_tags, state.filters.scene_tag);
   populateSelect("filterAnime", "All Anime Series", data.anime_titles || [], state.filters.anime_title);
+  populateSelect("filterGame", "All Games", data.game_titles || [], state.filters.game_title);
 }
 
 function populateSelect(elId, defaultLabel, pairs, selectedVal) {
@@ -364,6 +368,7 @@ function resetFilters() {
     person: "",
     scene_tag: "",
     anime_title: "",
+    game_title: "",
     only_blurry: false,
     only_bursts: false,
     only_duplicates: false,
@@ -441,6 +446,9 @@ function renderGallery() {
       if (item.anime_title && item.anime_title !== "Unknown") {
         flags.push(`<span class="flag" style="color:#f9a8d4;background:rgba(244,114,182,0.16);">${escapeHtml(item.anime_title)}</span>`);
       }
+      if (item.game_title && item.game_title !== "Unknown") {
+        flags.push(`<span class="flag" style="color:#bef264;background:rgba(163,230,53,0.16);">${escapeHtml(item.game_title)}</span>`);
+      }
       return `
         <article class="photo-card" data-id="${item.id}">
           <div class="photo-thumb-wrap">
@@ -495,6 +503,7 @@ async function openLightbox(imageId) {
     <div class="kv"><span>Named People</span><span>${escapeHtml(item.people_tags.join(", ") || "—")}</span></div>
     <div class="kv"><span>Scene Tags</span><span>${escapeHtml(item.scene_tags.join(", ") || "—")}</span></div>
     <div class="kv"><span>Anime Series (${escapeHtml(item.anime_title_source || "none")})</span><strong>${escapeHtml(item.anime_title || "Unknown")}</strong></div>
+    <div class="kv"><span>Game Title (${escapeHtml(item.game_title_source || "none")})</span><strong>${escapeHtml(item.game_title || "Unknown")}</strong></div>
     <div class="kv"><span>Blur Score</span><span>${item.blur_score ?? "—"} ${item.is_blurry ? "(Blurry)" : "(Sharp)"}</span></div>
     <div>
       <label class="filter-title">Manual Category Override (always wins)</label>
@@ -507,7 +516,14 @@ async function openLightbox(imageId) {
       <label class="filter-title">Anime Series Title (Exported via {anime_title})</label>
       <div class="input-row" style="margin-top:6px;">
         <input id="lbAnimeInput" type="text" value="${escapeHtml(item.anime_title === "Unknown" ? "" : item.anime_title)}" placeholder="e.g. Wistoria: Wand and Sword" />
-        <button id="lbSaveAnimeBtn" class="btn btn-secondary" type="button">Save Title</button>
+        <button id="lbSaveAnimeBtn" class="btn btn-secondary" type="button">Save Anime</button>
+      </div>
+    </div>
+    <div>
+      <label class="filter-title">Game Title (Exported via {game_title})</label>
+      <div class="input-row" style="margin-top:6px;">
+        <input id="lbGameInput" type="text" value="${escapeHtml(item.game_title === "Unknown" ? "" : item.game_title)}" placeholder="e.g. Elden Ring, Ocarina of Time" />
+        <button id="lbSaveGameBtn" class="btn btn-secondary" type="button">Save Game</button>
       </div>
     </div>
     <div class="input-row">
@@ -548,6 +564,22 @@ async function openLightbox(imageId) {
       }),
     });
     showToast(`Saved anime series: ${title || "Unknown"}`);
+    $("lightboxModal").classList.add("hidden");
+    await refreshFilters();
+    await loadGallery(true);
+  });
+
+  $("lbSaveGameBtn").addEventListener("click", async () => {
+    const title = $("lbGameInput").value.trim();
+    await api(`/api/images/${imageId}/label`, {
+      method: "PATCH",
+      body: JSON.stringify({
+        game_title: title || "Unknown",
+        update_manual_label: false,
+        update_game_title: true,
+      }),
+    });
+    showToast(`Saved game title: ${title || "Unknown"}`);
     $("lightboxModal").classList.add("hidden");
     await refreshFilters();
     await loadGallery(true);
