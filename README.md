@@ -1,51 +1,108 @@
 # LensLoom
 
-**LensLoom** is a **100% local, privacy-first** desktop / local-web image organizer built for consumer NVIDIA GPUs (tested on RTX 3060 Ti, 8 GB VRAM). Zero cloud uploads, zero external API keys, read-only source folders by default, and full export undo support.
+**LensLoom** is a **100% local, privacy-first** desktop / local-web image organizer engineered for consumer NVIDIA GPUs (built and verified on an Intel Core i5-12400F, 16 GB RAM, NVIDIA RTX 3060 Ti 8 GB VRAM). Zero cloud uploads, zero external API keys, read-only source folders by default, and full reversible export undo.
 
-## Core Design Principles
+---
 
-- **100% Offline Inference:** Face recognition (`InsightFace`), multilingual OCR (`EasyOCR` for English + Arabic), vision-language classification (`Ollama` + `qwen2.5vl:3b`), and GPS reverse geocoding (`reverse_geocoder`) all run locally.
-- **8 GB VRAM-Safe Sequential Pipeline:** Models are never loaded concurrently. Each pass runs to completion with SQLite checkpointing and explicitly frees GPU memory before the next pass starts.
-- **Read-Only Source Guarantee:** Scanning only reads files. Organizing defaults to virtual albums (dry-run); exports write to a separate destination using Hardlink / Symlink / Copy / Move with a reversible manifest log.
-- **Config-Driven Taxonomy:** All categories, priority rules, confidence thresholds, and export path templates live in [`categories.yaml`](categories.yaml).
+## Architecture & Core Guarantees
 
-## Hardware & Prerequisites
+- **100% Offline Inference & Loopback Privacy Guard:**
+  - **Pass 0 (CPU):** EXIF timestamp/GPS parsing, `pillow-heif` HEIC/HEIF decoding, streaming `sha256`, 64-bit `pHash` burst clustering, resolution-normalized Laplacian blur scoring, offline `reverse_geocoder` (`mode=1`), 30-minute location inheritance for EXIF-stripped (WhatsApp/Messenger) photos, and Auto-Trip/Event clustering (`2026-12 · Cox's Bazar`).
+  - **Pass 1 (Face Engine → Unload):** `InsightFace` (`buffalo_l`) on `CUDAExecutionProvider` (or CPU fallback). Enrolls 5–10 selfies in `data/me_refs/` and optional named people in `data/people_refs/<name>/`, assigns `me` / `others` + `solo_me` / `group_with_me` / `others_only` / `no_people`, caches centroids in `data/face_profiles.npz`, and unloads ONNX sessions before Pass 2.
+  - **Pass 2 (OCR & Rules → Unload):** `EasyOCR` (`en`, `ar`) + fast deterministic rules (diacritic-normalized Arabic/English Quran & Hadith markers, AI prompts, code/terminal tracebacks, invoices/receipts, lecture notes), freeing PyTorch VRAM before Pass 3.
+  - **Pass 3 (Local VLM → Unload):** Loopback-only Ollama HTTP client (`http://127.0.0.1:11434`, `qwen2.5vl:3b`) classifying ambiguous memes/quotes/calligraphy/screenshots with strict JSON validation + lightweight `scene_tags` tagging on real photos, followed by explicit `keep_alive: 0` VRAM eviction.
+- **8 GB VRAM-Safe & Resumable:** Only one ML model is ever loaded in VRAM at a time. Every image is checkpointed immediately to SQLite WAL (`data/organizer.db`) with an auto-synced **SQLite FTS5** search index.
+- **Config-Driven Taxonomy:** Edit [`categories.yaml`](categories.yaml) to add/rename categories, change priority rules, tune confidence/similarity thresholds, or customize export folder templates without touching Python code.
+- **Read-Only Source & Safe Undo:** Scanning never modifies source folders. Organizing defaults to virtual albums (dry-run); exports write to a separate destination via `hardlink`, `symlink`, `copy`, or `move`, logging both SQLite and JSON manifests (`manifests/`) for one-click **Undo Last Export**.
 
-- **Python:** 3.11 or 3.12 (recommended: `uv venv .venv --python 3.11`)
-- **GPU (Recommended):** NVIDIA GPU with 8 GB+ VRAM & CUDA 12.x drivers
-- **Ollama:** Required for Pass 3 (`ollama pull qwen2.5vl:3b`)
+---
 
-## Quick Start (Milestone 1)
+## Setup (Windows 11 / Linux)
 
+### 1. Prerequisites
+- **Python 3.11 or 3.12** (recommended via [`uv`](https://docs.astral.sh/uv/))
+- **NVIDIA GPU (8 GB+ VRAM)** with CUDA 12.x driver (CPU mode also supported via `--cpu`)
+- **[Ollama](https://ollama.com/)** installed locally for Pass 3:
+  ```powershell
+  ollama pull qwen2.5vl:3b
+  ```
+
+### 2. Install Dependencies
 ```powershell
-# 1. Create a Python 3.11 virtual environment (uses uv)
+# Create an isolated Python 3.11 virtual environment
 uv venv .venv --python 3.11
 .\.venv\Scripts\Activate.ps1
 
-# 2. Install CUDA-enabled PyTorch (for RTX 3060 Ti / CUDA 12.4)
+# Install CUDA 12.4 PyTorch (RTX 3060 Ti / CUDA 12.x)
 uv pip install torch torchvision --index-url https://download.pytorch.org/whl/cu124
 
-# 3. Install project dependencies (re-apply onnxruntime-gpu after insightface so CUDAExecutionProvider stays active)
+# Install project dependencies
 uv pip install -r requirements.txt
+
+# IMPORTANT: InsightFace pulls CPU onnxruntime; restore onnxruntime-gpu so CUDAExecutionProvider stays active
 uv pip uninstall onnxruntime
 uv pip install --reinstall-package onnxruntime-gpu onnxruntime-gpu
-
-# 4. Run validation tests
-pytest
 ```
 
-## Privacy & Git Safety
+### 3. Enroll Your Reference Faces (Optional, Gitignored)
+```text
+data/
+├── me_refs/              # Put 5–10 clear selfies of yourself here
+└── people_refs/          # Optional named people folders
+    ├── Mom/
+    └── BestFriend/
+```
 
-`.gitignore` strictly excludes:
-- `data/` (enrollment selfies in `data/me_refs/`, `data/people_refs/`, local SQLite DBs)
-- `sorted/`, `exports/`, `manifests/`
-- `*.db`, `*.sqlite*`, `.venv/`, and raw image files (`*.jpg`, `*.png`, `*.webp`, `*.heic`, etc.)
+---
 
-## Roadmap
+## Running LensLoom
+
+### Local Web UI (`http://127.0.0.1:8000`)
+```powershell
+python app.py
+# Or: uvicorn app:app --host 127.0.0.1 --port 8000
+```
+Open **http://127.0.0.1:8000** in your browser for:
+- **Scan Folder** drawer (native OS folder picker + pass selection + live SSE progress bar)
+- **Gallery** with multi-filter sidebar (Category, Country/City, Year-Month, Auto-Trips/Events, Social/Named People, Scene Tags, Blurry/Bursts/Duplicates) + instant **FTS5 full-text search**
+- **Review Queue** tab for low-confidence items (`< 0.70`) with **`1–9` / `0` keyboard shortcuts**
+- **Face Calibration** tab with live `me_similarity` slider & instant threshold re-apply
+- **Export & Undo** modal with dry-run template preview, mode selector (`Hardlink`/`Symlink`/`Copy`/`Move`), and one-click **Undo Last Export**
+
+### CLI Usage
+```powershell
+# Run full sequential pipeline (Pass 0 -> 1 -> 2 -> 3)
+python -m organizer.pipeline "D:\Photos\CameraRoll"
+
+# Run CPU-only or skip VLM if Ollama is not running yet
+python -m organizer.pipeline "D:\Photos\CameraRoll" --skip-vlm
+
+# Calibrate face similarity threshold on a sample folder (read-only)
+python -m organizer.faces --calibrate "D:\Photos\SampleMix"
+
+# Dry-run export preview & execute / undo
+python -m organizer.exporter --dest sorted --mode hardlink --dry-run
+python -m organizer.exporter --dest sorted --mode hardlink
+python -m organizer.exporter --undo
+```
+
+---
+
+## Testing & Privacy Safety
+
+```powershell
+pytest -v
+```
+
+`.gitignore` strictly excludes `data/`, `sorted/`, `exports/`, `manifests/`, `*.db*`, `.venv/`, local model caches, and raw image extensions (`*.jpg`, `*.png`, `*.webp`, `*.heic`, etc.). Tests synthesize tiny images inside pytest's temporary directories so no personal photos ever enter Git.
+
+---
+
+## Milestones
 
 - [x] **Milestone 1:** Repo bootstrap, strict `.gitignore`, `categories.yaml`, config validator & tests
 - [x] **Milestone 2:** SQLite + FTS5 schema & Pass 0 ingestion (EXIF, offline geo, event clustering, pHash bursts, blur)
 - [x] **Milestone 3:** Pass 1 offline face enrollment & matching (`InsightFace`)
 - [x] **Milestone 4:** Pass 2 & 3 pipeline (`EasyOCR`, fast rules, `Ollama qwen2.5vl:3b`, VRAM-safe orchestrator)
 - [x] **Milestone 5:** Safe templated exporter & manifest-backed undo
-- [ ] **Milestone 6:** FastAPI backend & vanilla HTML/CSS/JS local web dashboard
+- [x] **Milestone 6:** FastAPI backend & vanilla HTML/CSS/JS local web dashboard
