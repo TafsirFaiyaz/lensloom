@@ -19,6 +19,7 @@ EXPECTED_DEFAULT_CATEGORIES = {
     "notes_study",
     "code_ui",
     "scenery_objects",
+    "anime",
     "wallpapers_art",
     "uncategorized",
 }
@@ -41,6 +42,7 @@ def test_priority_resolution_is_deterministic() -> None:
 
     assert cfg.resolve_primary(["quotes", "me"]) == "me"
     assert cfg.resolve_primary(["wallpapers_art", "quran_hadith", "quotes"]) == "quran_hadith"
+    assert cfg.resolve_primary(["wallpapers_art", "anime"]) == "anime"
     assert cfg.resolve_primary(["unknown_tag"]) == "uncategorized"
     assert cfg.resolve_primary([]) == "uncategorized"
 

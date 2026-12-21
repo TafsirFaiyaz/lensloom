@@ -56,6 +56,7 @@ priority:
   - notes_study
   - memes
   - quotes
+  - anime
   - scenery_objects
   - wallpapers_art
   - uncategorized
@@ -156,6 +157,14 @@ categories:
     export_template: "{primary}/{year_month}"
     hotkey: "9"
 
+  anime:
+    display_name: "Anime"
+    description: "Anime screenshots, manga panels, Japanese animation characters, anime fanart, or anime wallpapers."
+    is_real_photo: false
+    confidence_threshold: 0.70
+    export_template: "{primary}/{year_month}"
+    hotkey: "a"
+
   scenery_objects:
     display_name: "Scenery & Objects"
     description: "Real-world photos with no people (travel, food, nature, architecture, products)."
@@ -166,11 +175,11 @@ categories:
 
   wallpapers_art:
     display_name: "Wallpapers & Art"
-    description: "Digital art, illustrations, minimalist backgrounds, anime, or graphic posters."
+    description: "Digital art, non-anime illustrations, minimalist backgrounds, 3D renders, or graphic posters."
     is_real_photo: false
     confidence_threshold: 0.70
     export_template: "{primary}/{year_month}"
-    hotkey: null
+    hotkey: "w"
 
   uncategorized:
     display_name: "Uncategorized"
