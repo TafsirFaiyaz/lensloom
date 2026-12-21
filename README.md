@@ -1,6 +1,6 @@
-# Local Image Organizer
+# LensLoom
 
-A **100% local, privacy-first** desktop / local-web image organizer built for consumer NVIDIA GPUs (tested on RTX 3060 Ti, 8 GB VRAM). Zero cloud uploads, zero external API keys, read-only source folders by default, and full export undo support.
+**LensLoom** is a **100% local, privacy-first** desktop / local-web image organizer built for consumer NVIDIA GPUs (tested on RTX 3060 Ti, 8 GB VRAM). Zero cloud uploads, zero external API keys, read-only source folders by default, and full export undo support.
 
 ## Core Design Principles
 
