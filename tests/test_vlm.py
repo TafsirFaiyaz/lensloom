@@ -1,0 +1,129 @@
+"""Unit tests for organizer.vlm (Pass 3 Ollama loopback client & JSON validation)."""
+
+import json
+from pathlib import Path
+
+import httpx
+import pytest
+from PIL import Image
+
+from organizer.config import load_config
+from organizer.vlm import (
+    OllamaVlmBackend,
+    VlmEngine,
+    parse_json_payload,
+    validate_classification_response,
+    validate_scene_response,
+)
+
+
+def test_ollama_backend_enforces_loopback_only() -> None:
+    with pytest.raises(ValueError, match="Privacy violation"):
+        OllamaVlmBackend(base_url="https://cloud-ollama.example.com")
+
+
+def test_parse_json_payload_handles_fences_and_extra_text() -> None:
+    raw = 'Here is the result:\n```json\n{"primary_label": "memes", "confidence": 0.88}\n```'
+    parsed = parse_json_payload(raw)
+    assert parsed["primary_label"] == "memes"
+    assert parsed["confidence"] == 0.88
+
+
+def test_validate_classification_sanitizes_hallucinations_and_scene_tags() -> None:
+    cfg = load_config()
+
+    # Non-real-photo category must drop scene_tags; priority resolves multi-tag cleanly
+    res = validate_classification_response(
+        {
+            "primary_label": "quotes",
+            "tags": ["quotes", "quran_hadith", "fake_category"],
+            "scene_tags": ["outdoor", "invented_scene"],
+            "confidence": 1.5,
+            "reason": "Islamic reminder quote card.",
+        },
+        cfg,
+    )
+    assert res.primary_label == "quran_hadith"
+    assert res.tags == ["quotes", "quran_hadith"]
+    assert res.scene_tags == []
+    assert res.confidence == 1.0
+
+    # Real photo keeps only valid scene_tags from categories.yaml
+    real_res = validate_classification_response(
+        {
+            "primary_label": "scenery_objects",
+            "tags": ["scenery_objects"],
+            "scene_tags": ["nature", "travel", "unicorn_tag"],
+            "confidence": 0.91,
+            "reason": "Mountain valley view.",
+        },
+        cfg,
+    )
+    assert real_res.primary_label == "scenery_objects"
+    assert real_res.scene_tags == ["nature", "travel"]
+
+    # Unknown category falls back to uncategorized with low confidence
+    bad_res = validate_classification_response(
+        {"primary_label": "spaceships", "tags": ["spaceships"], "confidence": 0.95},
+        cfg,
+    )
+    assert bad_res.primary_label == "uncategorized"
+    assert bad_res.confidence <= 0.35
+
+    scene_only = validate_scene_response(
+        {"scene_tags": ["food", "indoor", "invalid_tag"], "reason": "Dinner plate indoors."},
+        cfg,
+    )
+    assert scene_only.scene_tags == ["food", "indoor"]
+
+
+def test_ollama_http_mock_health_classify_and_unload(tmp_path: Path) -> None:
+    calls: list[tuple[str, str, dict | None]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8")) if request.content else None
+        calls.append((request.method, request.url.path, body))
+
+        if request.url.path == "/api/tags":
+            return httpx.Response(200, json={"models": [{"name": "qwen2.5vl:3b"}]})
+        if request.url.path == "/api/generate":
+            assert body is not None
+            if body.get("keep_alive") == 0:
+                return httpx.Response(200, json={"done": True})
+            payload = {
+                "primary_label": "memes",
+                "tags": ["memes"],
+                "scene_tags": [],
+                "confidence": 0.87,
+                "reason": "Captioned reaction image.",
+            }
+            return httpx.Response(200, json={"response": json.dumps(payload)})
+        return httpx.Response(404)
+
+    img_path = tmp_path / "meme.png"
+    Image.new("RGB", (128, 128), color=(90, 90, 90)).save(img_path)
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    backend = OllamaVlmBackend(
+        base_url="http://127.0.0.1:11434",
+        model="qwen2.5vl:3b",
+        http_client=client,
+    )
+    cfg = load_config()
+
+    with VlmEngine(cfg, backend=backend) as engine:
+        health = engine.check_health()
+        assert health.reachable is True
+        assert health.model_available is True
+
+        result = engine.classify_image(img_path, ocr_text="when tests pass on first run")
+        assert result.primary_label == "memes"
+        assert result.confidence == 0.87
+
+    client.close()
+
+    # Verify explicit VRAM unload (keep_alive=0) was issued when exiting context manager
+    unload_calls = [
+        body for _, path, body in calls if path == "/api/generate" and body and body.get("keep_alive") == 0
+    ]
+    assert len(unload_calls) == 1

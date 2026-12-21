@@ -1,0 +1,502 @@
+"""Pass 3: 100% offline local VLM classification & scene tagging via Ollama.
+
+Talks exclusively to loopback Ollama (``http://127.0.0.1:11434``) using
+``qwen2.5vl:3b`` with strict JSON output validation and explicit VRAM eviction
+(``keep_alive: 0``) when the pass completes.
+"""
+
+from __future__ import annotations
+
+import base64
+import io
+import json
+import logging
+import re
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Callable, Protocol
+from urllib.parse import urlparse
+
+import httpx
+from PIL import Image, ImageOps, UnidentifiedImageError
+
+from organizer.config import LOCAL_HOSTS, OrganizerConfig, load_config
+from organizer.db import Database, dumps_json_list, loads_json_list
+from organizer.faces import release_gpu_memory
+from organizer.ingest import register_heif_support
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class VlmClassification:
+    primary_label: str
+    tags: list[str]
+    scene_tags: list[str]
+    confidence: float
+    reason: str
+
+
+@dataclass(frozen=True)
+class VlmSceneResult:
+    scene_tags: list[str]
+    reason: str
+
+
+@dataclass(frozen=True)
+class OllamaHealth:
+    reachable: bool
+    model_available: bool
+    available_models: list[str]
+    error: str | None = None
+
+
+class VlmBackend(Protocol):
+    """Protocol for pluggable local VLM backends (real Ollama HTTP or test double)."""
+
+    def check_health(self) -> OllamaHealth:
+        ...
+
+    def generate_json(self, prompt: str, image_b64: str) -> dict[str, Any]:
+        ...
+
+    def unload(self) -> None:
+        ...
+
+
+def encode_resized_image_b64(file_path: Path, *, max_dim: int = 1024, quality: int = 85) -> str:
+    """Read image read-only, apply EXIF orientation, resize, and JPEG-base64 encode."""
+    register_heif_support()
+    with Image.open(file_path) as raw:
+        img = ImageOps.exif_transpose(raw) or raw
+        rgb = img.convert("RGB")
+        width, height = rgb.size
+        longest = max(width, height)
+        if longest > max_dim and longest > 0:
+            scale = max_dim / float(longest)
+            rgb = rgb.resize(
+                (max(1, int(round(width * scale))), max(1, int(round(height * scale)))),
+                Image.Resampling.LANCZOS,
+            )
+        buf = io.BytesIO()
+        rgb.save(buf, format="JPEG", quality=quality, optimize=True)
+        return base64.b64encode(buf.getvalue()).decode("ascii")
+
+
+def parse_json_payload(raw_text: str) -> dict[str, Any]:
+    """Robustly parse JSON returned by a local VLM (handles ```json fences cleanly)."""
+    text = (raw_text or "").strip()
+    if not text:
+        raise ValueError("Empty response from local VLM")
+
+    # Direct parse first.
+    try:
+        parsed = json.loads(text)
+        if isinstance(parsed, dict):
+            return parsed
+    except json.JSONDecodeError:
+        pass
+
+    # Fallback: extract JSON block inside markdown fences or outermost braces.
+    fence = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", text, flags=re.DOTALL | re.IGNORECASE)
+    if fence:
+        parsed = json.loads(fence.group(1))
+        if isinstance(parsed, dict):
+            return parsed
+
+    start = text.find("{")
+    end = text.rfind("}")
+    if start != -1 and end > start:
+        parsed = json.loads(text[start : end + 1])
+        if isinstance(parsed, dict):
+            return parsed
+
+    raise ValueError(f"Could not extract JSON object from VLM response: {text[:200]!r}")
+
+
+class OllamaVlmBackend:
+    """Loopback-only HTTP client for Ollama ``/api/generate`` and ``/api/tags``."""
+
+    def __init__(
+        self,
+        base_url: str = "http://127.0.0.1:11434",
+        model: str = "qwen2.5vl:3b",
+        *,
+        timeout_seconds: int = 90,
+        batch_keep_alive: str = "5m",
+        http_client: httpx.Client | None = None,
+    ) -> None:
+        parsed = urlparse(base_url)
+        if parsed.hostname not in LOCAL_HOSTS:
+            raise ValueError(
+                f"Privacy violation: Ollama base_url must be loopback, got {base_url!r}"
+            )
+        self.base_url = base_url.rstrip("/")
+        self.model = model
+        self.timeout_seconds = timeout_seconds
+        self.batch_keep_alive = batch_keep_alive
+        self._owns_client = http_client is None
+        self._client = http_client or httpx.Client(timeout=float(timeout_seconds))
+
+    def check_health(self) -> OllamaHealth:
+        try:
+            resp = self._client.get(f"{self.base_url}/api/tags", timeout=5.0)
+            resp.raise_for_status()
+            payload = resp.json()
+            models = [str(m.get("name", "")) for m in payload.get("models", []) if m.get("name")]
+            base_target = self.model.split(":")[0]
+            available = any(
+                m == self.model or m.startswith(f"{self.model}") or (":" not in self.model and m.split(":")[0] == base_target)
+                for m in models
+            )
+            return OllamaHealth(
+                reachable=True,
+                model_available=available,
+                available_models=models,
+                error=None if available else f"Model '{self.model}' not found in Ollama (run: ollama pull {self.model})",
+            )
+        except Exception as exc:
+            return OllamaHealth(
+                reachable=False,
+                model_available=False,
+                available_models=[],
+                error=f"Ollama unreachable at {self.base_url}: {exc}",
+            )
+
+    def generate_json(self, prompt: str, image_b64: str) -> dict[str, Any]:
+        body = {
+            "model": self.model,
+            "prompt": prompt,
+            "images": [image_b64],
+            "stream": False,
+            "format": "json",
+            "keep_alive": self.batch_keep_alive,
+            "options": {
+                "temperature": 0.1,
+                "num_predict": 320,
+            },
+        }
+        resp = self._client.post(f"{self.base_url}/api/generate", json=body)
+        resp.raise_for_status()
+        data = resp.json()
+        return parse_json_payload(str(data.get("response", "")))
+
+    def unload(self) -> None:
+        """Explicitly evict the VLM from 8 GB VRAM via ``keep_alive: 0``."""
+        try:
+            self._client.post(
+                f"{self.base_url}/api/generate",
+                json={"model": self.model, "prompt": "", "keep_alive": 0, "stream": False},
+                timeout=10.0,
+            )
+        except Exception as exc:
+            logger.debug("Ignoring Ollama unload error: %s", exc)
+        finally:
+            if self._owns_client:
+                self._client.close()
+            release_gpu_memory()
+
+
+def build_classification_prompt(
+    config: OrganizerConfig,
+    *,
+    ocr_text: str = "",
+    face_count: int | None = None,
+    social_tag: str | None = None,
+) -> str:
+    """Build strict JSON classification prompt driven directly from ``categories.yaml``."""
+    snippet = (ocr_text or "").strip()[:1200]
+    scene_vocab = ", ".join(config.scene_tags)
+    return (
+        "You are an offline, privacy-first image classification engine.\n"
+        "Classify the image into ONE primary category from the allowed list below, "
+        "optional secondary category tags, and optional scene tags (for real-world photos).\n\n"
+        "Allowed categories:\n"
+        f"{config.vlm_category_descriptions()}\n\n"
+        f"Allowed scene_tags (use ONLY for real photos, else []): [{scene_vocab}]\n\n"
+        "Context signals from earlier offline passes:\n"
+        f"- face_count: {face_count if face_count is not None else 'unknown'}\n"
+        f"- social_tag: {social_tag or 'unknown'}\n"
+        f"- extracted_ocr_text: {json.dumps(snippet, ensure_ascii=False)}\n\n"
+        "Respond ONLY with a single valid JSON object matching this exact schema:\n"
+        "{\n"
+        '  "primary_label": "<one allowed category key>",\n'
+        '  "tags": ["<one or more allowed category keys>"],\n'
+        '  "scene_tags": ["<zero or more allowed scene_tags>"],\n'
+        '  "confidence": 0.0,\n'
+        '  "reason": "<brief 1-sentence justification>"\n'
+        "}"
+    )
+
+
+def build_scene_prompt(config: OrganizerConfig) -> str:
+    """Lightweight prompt to attach controlled ``scene_tags`` to already-classified real photos."""
+    scene_vocab = ", ".join(config.scene_tags)
+    return (
+        "You are an offline photo scene tagger.\n"
+        f"Select 1 to 4 applicable tags strictly from this list: [{scene_vocab}].\n"
+        "Respond ONLY with valid JSON:\n"
+        '{"scene_tags": ["..."], "reason": "<brief 1-sentence scene summary>"}'
+    )
+
+
+def validate_classification_response(
+    raw: dict[str, Any],
+    config: OrganizerConfig,
+) -> VlmClassification:
+    """Sanitize and validate raw VLM JSON against ``categories.yaml``."""
+    valid_cats = set(config.categories.keys())
+    valid_scenes = set(config.scene_tags)
+    fallback = config.defaults.fallback_category
+
+    raw_primary = str(raw.get("primary_label") or "").strip().lower()
+    raw_tags = raw.get("tags")
+    tags: list[str] = []
+    if isinstance(raw_tags, list):
+        for item in raw_tags:
+            key = str(item).strip().lower()
+            if key in valid_cats and key not in tags:
+                tags.append(key)
+
+    if raw_primary in valid_cats and raw_primary not in tags:
+        tags.insert(0, raw_primary)
+
+    if tags:
+        primary = config.resolve_primary(tags)
+    elif raw_primary in valid_cats:
+        primary = raw_primary
+        tags = [raw_primary]
+    else:
+        primary = fallback
+        tags = [fallback]
+
+    raw_scenes = raw.get("scene_tags")
+    scene_tags: list[str] = []
+    if isinstance(raw_scenes, list) and config.is_real_photo(primary):
+        for item in raw_scenes:
+            key = str(item).strip().lower()
+            if key in valid_scenes and key not in scene_tags:
+                scene_tags.append(key)
+
+    try:
+        conf = float(raw.get("confidence", 0.0))
+    except (TypeError, ValueError):
+        conf = 0.0
+    conf = round(max(0.0, min(1.0, conf)), 3)
+    if primary == fallback and raw_primary not in valid_cats:
+        conf = min(conf, 0.35)
+
+    reason = str(raw.get("reason") or "").strip()[:400]
+    return VlmClassification(
+        primary_label=primary,
+        tags=tags,
+        scene_tags=scene_tags,
+        confidence=conf,
+        reason=reason,
+    )
+
+
+def validate_scene_response(raw: dict[str, Any], config: OrganizerConfig) -> VlmSceneResult:
+    valid_scenes = set(config.scene_tags)
+    raw_scenes = raw.get("scene_tags")
+    scene_tags: list[str] = []
+    if isinstance(raw_scenes, list):
+        for item in raw_scenes:
+            key = str(item).strip().lower()
+            if key in valid_scenes and key not in scene_tags:
+                scene_tags.append(key)
+    reason = str(raw.get("reason") or "").strip()[:300]
+    return VlmSceneResult(scene_tags=scene_tags, reason=reason)
+
+
+class VlmEngine:
+    """Context-managed Pass 3 VLM client that always unloads Ollama VRAM on exit."""
+
+    def __init__(
+        self,
+        config: OrganizerConfig | None = None,
+        *,
+        backend: VlmBackend | None = None,
+    ) -> None:
+        self.config = config or load_config()
+        self.backend: VlmBackend = backend or OllamaVlmBackend(
+            base_url=self.config.defaults.ollama_base_url,
+            model=self.config.defaults.vlm_model,
+            timeout_seconds=self.config.defaults.vlm_timeout_seconds,
+        )
+
+    def __enter__(self) -> VlmEngine:
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        self.close()
+
+    def close(self) -> None:
+        self.backend.unload()
+
+    def check_health(self) -> OllamaHealth:
+        return self.backend.check_health()
+
+    def classify_image(
+        self,
+        file_path: Path,
+        *,
+        ocr_text: str = "",
+        face_count: int | None = None,
+        social_tag: str | None = None,
+    ) -> VlmClassification:
+        b64 = encode_resized_image_b64(
+            file_path,
+            max_dim=self.config.defaults.vlm_max_image_dim,
+        )
+        prompt = build_classification_prompt(
+            self.config,
+            ocr_text=ocr_text,
+            face_count=face_count,
+            social_tag=social_tag,
+        )
+        raw = self.backend.generate_json(prompt, b64)
+        return validate_classification_response(raw, self.config)
+
+    def tag_real_photo_scenes(self, file_path: Path) -> VlmSceneResult:
+        b64 = encode_resized_image_b64(
+            file_path,
+            max_dim=min(768, self.config.defaults.vlm_max_image_dim),
+        )
+        prompt = build_scene_prompt(self.config)
+        raw = self.backend.generate_json(prompt, b64)
+        return validate_scene_response(raw, self.config)
+
+
+@dataclass
+class Pass3Summary:
+    classified: int = 0
+    scene_tagged: int = 0
+    auto_resolved: int = 0
+    sent_to_review: int = 0
+    skipped: int = 0
+    errors: int = 0
+    ollama_unavailable: bool = False
+    message: str = ""
+
+
+ProgressCallback = Callable[[int, int, str], None]
+
+
+def run_pass3(
+    db: Database,
+    config: OrganizerConfig | None = None,
+    *,
+    force: bool = False,
+    tag_real_photo_scenes: bool = True,
+    backend: VlmBackend | None = None,
+    progress_cb: ProgressCallback | None = None,
+) -> Pass3Summary:
+    """Run Pass 3 VLM classification on pending images + scene tagging on real photos."""
+    cfg = config or load_config()
+    summary = Pass3Summary()
+
+    all_rows = [r for r in db.list_images() if r.get("status") != "error"]
+    to_classify = [
+        r
+        for r in all_rows
+        if (force and r.get("manual_label") is None)
+        or (r.get("status") == "pending" and r.get("manual_label") is None)
+    ]
+
+    classify_ids = {int(r["id"]) for r in to_classify}
+    to_scene_tag = []
+    if tag_real_photo_scenes:
+        for r in all_rows:
+            if int(r["id"]) in classify_ids:
+                continue
+            eff = str(r.get("effective_label") or "")
+            if cfg.is_real_photo(eff) and (force or not loads_json_list(r.get("scene_tags_json"))):
+                to_scene_tag.append(r)
+
+    total_work = len(to_classify) + len(to_scene_tag)
+    summary.skipped = max(0, len(all_rows) - len(to_classify))
+    if total_work == 0:
+        return summary
+
+    with VlmEngine(cfg, backend=backend) as engine:
+        health = engine.check_health()
+        if not health.reachable or not health.model_available:
+            summary.ollama_unavailable = True
+            summary.message = health.error or "Ollama model unavailable"
+            logger.warning("Skipping Pass 3: %s", summary.message)
+            return summary
+
+        step = 0
+        # 1. Full classification for pending / unresolved items.
+        for row in to_classify:
+            step += 1
+            file_path = Path(str(row["file_path"]))
+            if progress_cb is not None:
+                progress_cb(step, total_work, str(file_path))
+
+            if not file_path.is_file():
+                db.update_image(
+                    int(row["id"]),
+                    status="error",
+                    error_message=f"FileNotFoundError: {file_path}",
+                )
+                summary.errors += 1
+                continue
+
+            try:
+                res = engine.classify_image(
+                    file_path,
+                    ocr_text=str(row.get("ocr_text") or ""),
+                    face_count=row.get("face_count"),
+                    social_tag=row.get("social_tag"),
+                )
+            except (UnidentifiedImageError, OSError, ValueError, httpx.HTTPError) as exc:
+                logger.warning("Pass 3 VLM classification failed on %s: %s", file_path, exc)
+                summary.errors += 1
+                continue
+
+            thresh = cfg.threshold_for(res.primary_label)
+            new_status = "auto" if res.confidence >= thresh else "review"
+            if new_status == "auto":
+                summary.auto_resolved += 1
+            else:
+                summary.sent_to_review += 1
+
+            db.update_image(
+                int(row["id"]),
+                pred_label=res.primary_label,
+                tags_json=dumps_json_list(res.tags),
+                scene_tags_json=dumps_json_list(res.scene_tags),
+                confidence=res.confidence,
+                reason=res.reason,
+                status=new_status,
+                model_version=f"ollama:{cfg.defaults.vlm_model}",
+            )
+            summary.classified += 1
+
+        # 2. Lightweight scene tagging for already-classified real photos (me/others/scenery).
+        for row in to_scene_tag:
+            step += 1
+            file_path = Path(str(row["file_path"]))
+            if progress_cb is not None:
+                progress_cb(step, total_work, str(file_path))
+
+            if not file_path.is_file():
+                continue
+
+            try:
+                scene_res = engine.tag_real_photo_scenes(file_path)
+            except (UnidentifiedImageError, OSError, ValueError, httpx.HTTPError) as exc:
+                logger.warning("Pass 3 scene tagging failed on %s: %s", file_path, exc)
+                summary.errors += 1
+                continue
+
+            if scene_res.scene_tags:
+                db.update_image(
+                    int(row["id"]),
+                    scene_tags_json=dumps_json_list(scene_res.scene_tags),
+                )
+                summary.scene_tagged += 1
+
+    return summary
