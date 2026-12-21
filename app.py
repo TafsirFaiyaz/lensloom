@@ -16,6 +16,9 @@ import hashlib
 import io
 import json
 import logging
+import os
+import subprocess
+import sys
 import threading
 from dataclasses import asdict
 from pathlib import Path
@@ -83,6 +86,26 @@ class ExportRequest(BaseModel):
 
 class UndoRequest(BaseModel):
     run_id: int | None = None
+
+
+class OpenFolderRequest(BaseModel):
+    path: str
+
+
+def _open_path_in_os(target: Path, *, select_file: bool = False) -> None:
+    """Open a folder or highlight a specific file in the OS file manager."""
+    resolved = target.resolve()
+    if sys.platform == "win32":
+        if select_file and resolved.is_file():
+            subprocess.Popen(["explorer", f"/select,{resolved}"])
+        else:
+            os.startfile(str(resolved))  # type: ignore[attr-defined]
+    elif sys.platform == "darwin":
+        cmd = ["open", "-R", str(resolved)] if select_file else ["open", str(resolved)]
+        subprocess.Popen(cmd)
+    else:
+        folder = resolved.parent if select_file else resolved
+        subprocess.Popen(["xdg-open", str(folder)])
 
 
 # --- Background Single-Flight Scan Manager (8 GB VRAM-safe) ---
@@ -676,6 +699,32 @@ def create_app(
         return _serialize_image(updated, db.get_duplicate_hashes())
 
     # --- Scan Trigger, Live Polling & SSE ---
+
+    @app.post("/api/images/{image_id}/reveal")
+    def reveal_image_in_explorer(image_id: int) -> dict[str, Any]:
+        db: Database = state["db"]
+        row = db.get_by_id(image_id)
+        if row is None:
+            raise HTTPException(status_code=404, detail="Image not found")
+        src = Path(str(row["file_path"]))
+        if not src.exists():
+            raise HTTPException(status_code=404, detail="Source file missing on disk")
+        _open_path_in_os(src, select_file=True)
+        return {"revealed": str(src)}
+
+    @app.post("/api/open-folder")
+    def open_local_folder(req: OpenFolderRequest) -> dict[str, Any]:
+        target = Path(req.path).expanduser()
+        if not target.exists():
+            # Auto-create standard local workspace directories like data/me_refs or sorted
+            if target.parts and target.parts[0] in {"data", "sorted", "manifests"}:
+                target.mkdir(parents=True, exist_ok=True)
+            else:
+                raise HTTPException(status_code=404, detail=f"Folder does not exist: {target}")
+        if not target.is_dir():
+            target = target.parent
+        _open_path_in_os(target, select_file=False)
+        return {"opened": str(target.resolve())}
 
     @app.post("/api/browse-folder")
     def browse_folder() -> dict[str, Any]:

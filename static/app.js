@@ -58,6 +58,40 @@ function escapeHtml(str) {
     .replace(/"/g, "&quot;");
 }
 
+async function selectFolderNative(title) {
+  // Prefer native pywebview OS dialog when running as a desktop app.
+  if (window.pywebview && window.pywebview.api && window.pywebview.api.select_folder) {
+    try {
+      const picked = await window.pywebview.api.select_folder(title);
+      return picked || "";
+    } catch (_) {
+      // Fall through to backend helper.
+    }
+  }
+  const res = await api("/api/browse-folder", { method: "POST" });
+  if (res.error) showToast(res.error);
+  return res.path || "";
+}
+
+async function checkVlmStatus() {
+  const pill = $("vlmStatusPill");
+  if (!pill) return;
+  try {
+    const h = await api("/api/health?check_ollama=true");
+    if (h.ollama && h.ollama.reachable && h.ollama.model_available) {
+      pill.textContent = "VLM Ready";
+      pill.className = "vlm-pill online";
+      pill.title = "Local Ollama VLM ready (100% offline)";
+    } else {
+      pill.textContent = "VLM Offline (Passes 0–2 OK)";
+      pill.className = "vlm-pill offline";
+      pill.title = (h.ollama && h.ollama.error) || "Start Ollama & pull qwen2.5vl:3b for Pass 3";
+    }
+  } catch (_) {
+    pill.textContent = "Local Mode";
+  }
+}
+
 /* === Initialization === */
 
 async function init() {
@@ -66,6 +100,7 @@ async function init() {
   await refreshFilters();
   await loadGallery(true);
   await checkOngoingScan();
+  checkVlmStatus();
 }
 
 function bindEvents() {
@@ -123,9 +158,8 @@ function bindEvents() {
   $("closeScanBtn").addEventListener("click", () => $("scanDrawer").classList.add("hidden"));
   $("browseFolderBtn").addEventListener("click", async () => {
     try {
-      const res = await api("/api/browse-folder", { method: "POST" });
-      if (res.path) $("scanFolderInput").value = res.path;
-      else if (res.error) showToast(res.error);
+      const picked = await selectFolderNative("Select Source Photo Folder (Read-Only)");
+      if (picked) $("scanFolderInput").value = picked;
     } catch (err) {
       showToast(err.message);
     }
@@ -139,9 +173,38 @@ function bindEvents() {
     renderCalibrationGrid(val);
   });
   $("applyThresholdBtn").addEventListener("click", applyCalibrationThreshold);
+  $("openMeRefsBtn").addEventListener("click", async () => {
+    try {
+      await api("/api/open-folder", {
+        method: "POST",
+        body: JSON.stringify({ path: "data/me_refs" }),
+      });
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
 
   // Export modal
   $("openExportBtn").addEventListener("click", openExportModal);
+  $("browseExportBtn").addEventListener("click", async () => {
+    try {
+      const picked = await selectFolderNative("Select Export Destination Folder");
+      if (picked) $("exportDestInput").value = picked;
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+  $("openExportFolderBtn").addEventListener("click", async () => {
+    try {
+      const dest = $("exportDestInput").value.trim() || "sorted";
+      await api("/api/open-folder", {
+        method: "POST",
+        body: JSON.stringify({ path: dest }),
+      });
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
   $("previewExportBtn").addEventListener("click", previewExport);
   $("runExportBtn").addEventListener("click", runExport);
   $("undoExportBtn").addEventListener("click", undoLastExport);
@@ -403,9 +466,20 @@ async function openLightbox(imageId) {
         <button id="lbSaveLabelBtn" class="btn btn-primary" type="button">Save</button>
       </div>
     </div>
+    <div class="input-row">
+      <button id="lbRevealBtn" class="btn btn-secondary" type="button" style="width:100%;">Reveal in File Explorer</button>
+    </div>
     ${item.reason ? `<div><div class="filter-title">Reason</div><div class="meta-box">${escapeHtml(item.reason)}</div></div>` : ""}
     ${item.ocr_text ? `<div><div class="filter-title">Extracted OCR Text</div><div class="meta-box">${escapeHtml(item.ocr_text)}</div></div>` : ""}
   `;
+
+  $("lbRevealBtn").addEventListener("click", async () => {
+    try {
+      await api(`/api/images/${imageId}/reveal`, { method: "POST" });
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
 
   $("lbSaveLabelBtn").addEventListener("click", async () => {
     const label = $("lbManualSelect").value;

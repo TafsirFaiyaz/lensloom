@@ -34,6 +34,7 @@
     </div>
 
     <div class="topbar-actions">
+      <span id="vlmStatusPill" class="vlm-pill" title="Local Ollama VLM Status">Checking VLM…</span>
       <button id="openScanBtn" class="btn btn-secondary">Scan Folder</button>
       <button id="openExportBtn" class="btn btn-primary">Export &amp; Undo</button>
     </div>
@@ -188,7 +189,10 @@
             <input id="thresholdSlider" type="range" min="0.20" max="0.75" step="0.01" value="0.42" />
             <span id="calPreviewCounts" class="stats-text">0 ME / 0 OTHERS</span>
           </div>
-          <button id="applyThresholdBtn" class="btn btn-primary" type="button">Save &amp; Apply Threshold</button>
+          <div class="input-row">
+            <button id="openMeRefsBtn" class="btn btn-secondary" type="button">Open me_refs Folder</button>
+            <button id="applyThresholdBtn" class="btn btn-primary" type="button">Save &amp; Apply Threshold</button>
+          </div>
         </div>
         <div id="calibrationGrid" class="calibration-grid"></div>
         <div id="calibrationEmpty" class="empty-state hidden">
@@ -228,7 +232,10 @@
         <div class="export-form-grid">
           <div>
             <label for="exportDestInput">Destination Folder</label>
-            <input id="exportDestInput" type="text" value="sorted" />
+            <div class="input-row">
+              <input id="exportDestInput" type="text" value="sorted" />
+              <button id="browseExportBtn" class="btn btn-secondary" type="button">Browse…</button>
+            </div>
           </div>
           <div>
             <label for="exportModeSelect">Export Mode</label>
@@ -261,6 +268,7 @@
         <div class="export-actions">
           <button id="previewExportBtn" class="btn btn-secondary" type="button">Preview Paths (Dry-Run)</button>
           <button id="runExportBtn" class="btn btn-primary" type="button">Execute Export</button>
+          <button id="openExportFolderBtn" class="btn btn-secondary" type="button">Open Export Folder</button>
           <button id="undoExportBtn" class="btn btn-danger" type="button">Undo Last Export</button>
         </div>
 
