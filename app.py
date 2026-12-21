@@ -36,6 +36,7 @@ from organizer.config import DEFAULT_CONFIG_PATH, ExportMode, OrganizerConfig, l
 from organizer.db import Database, dumps_json_list, loads_json_list, sanitize_fts_query
 from organizer.exporter import (
     execute_export,
+    infer_source_root,
     list_export_runs,
     plan_export,
     undo_export_run,
@@ -80,6 +81,7 @@ class ThresholdUpdateRequest(BaseModel):
 class ExportRequest(BaseModel):
     dest_root: str = "sorted"
     mode: ExportMode | None = None
+    in_place: bool = False
     template_override: str | None = None
     categories: list[str] | None = None
     image_ids: list[int] | None = None
@@ -528,6 +530,11 @@ def _compute_filters_summary(db: Database, config: OrganizerConfig) -> dict[str,
         "scene_tags": sorted(scenes.items(), key=lambda x: (-x[1], x[0])),
         "anime_titles": sorted(anime_titles.items(), key=lambda x: (x[0] == "Unknown", -x[1], x[0])),
         "game_titles": sorted(game_titles.items(), key=lambda x: (x[0] == "Unknown", -x[1], x[0])),
+        "active_source_root": infer_source_root(db),
+        "active_undo_run": next(
+            (r for r in list_export_runs(db, include_undone=False)),
+            None,
+        ),
     }
 
 
@@ -541,7 +548,7 @@ def create_app(
     thumbs_dir: str | Path = "data/thumbs",
     manifests_dir: str | Path = "manifests",
 ) -> FastAPI:
-    app = FastAPI(title="LensLoom", version="1.2.0")
+    app = FastAPI(title="LensLoom", version="1.3.0")
     cfg_path = Path(config_path)
     state: dict[str, Any] = {
         "db": Database(db_path),
@@ -804,6 +811,9 @@ def create_app(
                     detail=f"Folder does not exist: {folder}",
                 )
 
+        if req.folders:
+            state["db"].set_meta("last_scanned_folder", str(Path(req.folders[0]).resolve()))
+
         started = scanner.start(
             folders=req.folders,
             db=state["db"],
@@ -937,14 +947,25 @@ def create_app(
 
     @app.post("/api/export/preview")
     def export_preview(req: ExportRequest) -> dict[str, Any]:
+        target_root = req.dest_root
+        if req.in_place and (not target_root or target_root == "sorted"):
+            inferred = infer_source_root(state["db"])
+            if not inferred:
+                raise HTTPException(
+                    status_code=400,
+                    detail="No scanned source folder found yet. Scan a folder first.",
+                )
+            target_root = inferred
+
         try:
             plan = plan_export(
                 state["db"],
-                req.dest_root,
+                target_root,
                 state["config"],
                 template_override=req.template_override or None,
                 image_ids=req.image_ids,
                 categories=req.categories,
+                in_place=req.in_place,
                 include_review=req.include_review,
                 include_pending=req.include_pending,
                 include_exported=req.include_exported,
@@ -954,23 +975,35 @@ def create_app(
 
         return {
             "total": len(plan),
-            "dest_root": str(Path(req.dest_root).resolve()),
-            "mode": req.mode or state["config"].defaults.export_mode,
+            "dest_root": str(Path(target_root).resolve()),
+            "mode": "move" if req.in_place else (req.mode or state["config"].defaults.export_mode),
+            "in_place": req.in_place,
             "sample": [asdict(item) for item in plan[:100]],
         }
 
     @app.post("/api/export/execute")
     def export_execute(req: ExportRequest) -> dict[str, Any]:
+        target_root = req.dest_root
+        if req.in_place and (not target_root or target_root == "sorted"):
+            inferred = infer_source_root(state["db"])
+            if not inferred:
+                raise HTTPException(
+                    status_code=400,
+                    detail="No scanned source folder found yet. Scan a folder first.",
+                )
+            target_root = inferred
+
         try:
             res = execute_export(
                 state["db"],
-                req.dest_root,
+                target_root,
                 state["config"],
                 mode=req.mode,
                 template_override=req.template_override or None,
                 manifest_dir=state["manifests_dir"],
                 image_ids=req.image_ids,
                 categories=req.categories,
+                in_place=req.in_place,
                 include_review=req.include_review,
                 include_pending=req.include_pending,
                 include_exported=req.include_exported,

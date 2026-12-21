@@ -178,3 +178,29 @@ def test_web_ui_filters_fts_thumbnails_review_calibration_and_export_undo(tmp_pa
     assert undo["run_id"] == 1
     assert undo["removed_links_or_copies"] == 3
     assert p1.is_file() and p2.is_file() and p3.is_file()
+
+    # 8. In-place organize right inside `photos` + top-bar active_undo_run + Undo
+    in_place_prev = client.post(
+        "/api/export/preview",
+        json={"dest_root": str(photos), "in_place": True},
+    ).json()
+    assert in_place_prev["total"] == 3
+    assert in_place_prev["mode"] == "move"
+
+    in_place_run = client.post(
+        "/api/export/execute",
+        json={"dest_root": str(photos), "in_place": True},
+    ).json()
+    assert in_place_run["exported"] == 3
+    assert not p1.exists()
+
+    # Filters endpoint exposes active_undo_run for the top-bar Undo button
+    f_after = client.get("/api/filters").json()
+    assert f_after["active_undo_run"] is not None
+    assert f_after["active_undo_run"]["id"] == in_place_run["run_id"]
+
+    # Undo restores every file back into `photos/`
+    undo2 = client.post("/api/export/undo", json={}).json()
+    assert undo2["restored"] == 3
+    assert p1.is_file() and p2.is_file() and p3.is_file()
+    assert client.get("/api/filters").json()["active_undo_run"] is None
