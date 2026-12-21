@@ -43,6 +43,7 @@ defaults:
   vlm_max_image_dim: 1024
   vlm_timeout_seconds: 90
   vlm_keep_alive: "0s"  # Immediately unload from 8 GB VRAM after batch/pass
+  anime_title_min_confidence: 0.65
 
 # Deterministic priority order used to pick a single `primary_label` when an
 # image receives multiple tags. Higher in the list = higher priority.
@@ -83,7 +84,7 @@ social_tags:
 
 # Allowed placeholders in export_template strings:
 #   {primary}, {year}, {month}, {year_month}, {location_country},
-#   {location_city}, {event_id}, {social_tag}
+#   {location_city}, {event_id}, {social_tag}, {anime_title}
 
 categories:
   me:
@@ -163,7 +164,7 @@ categories:
     description: "Anime screenshots, manga panels, Japanese animation characters, anime fanart, or anime wallpapers."
     is_real_photo: false
     confidence_threshold: 0.70
-    export_template: "{primary}/{year_month}"
+    export_template: "{primary}/{anime_title}"
     hotkey: "a"
 
   chats_web:

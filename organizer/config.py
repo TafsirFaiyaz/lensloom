@@ -27,6 +27,7 @@ ALLOWED_TEMPLATE_FIELDS: frozenset[str] = frozenset(
         "location_city",
         "event_id",
         "social_tag",
+        "anime_title",
     }
 )
 
@@ -81,6 +82,7 @@ class DefaultsConfig(BaseModel):
     vlm_max_image_dim: int = Field(1024, ge=256, le=4096)
     vlm_timeout_seconds: int = Field(90, ge=5, le=600)
     vlm_keep_alive: str = "0s"
+    anime_title_min_confidence: float = Field(0.65, ge=0.0, le=1.0)
 
     @field_validator("export_template")
     @classmethod
