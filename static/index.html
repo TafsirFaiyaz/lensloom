@@ -28,7 +28,7 @@
         </svg>
       </div>
       <div>
-        <div class="brand-title">LensLoom <span class="ver-tag">v1.3.1</span></div>
+        <div class="brand-title">LensLoom <span class="ver-tag">v1.4.0</span></div>
         <div class="brand-sub">100% Local · Read-Only Studio</div>
       </div>
     </div>
@@ -162,16 +162,6 @@
           <option value="no_people">No People</option>
         </select>
         <select id="filterPerson"><option value="">All Named People</option></select>
-      </div>
-
-      <div class="filter-section">
-        <div class="filter-title">Anime Series</div>
-        <select id="filterAnime"><option value="">All Anime Series</option></select>
-      </div>
-
-      <div class="filter-section">
-        <div class="filter-title">Game Titles</div>
-        <select id="filterGame"><option value="">All Games</option></select>
       </div>
 
       <div class="filter-section">
@@ -314,8 +304,8 @@
             </select>
           </div>
           <div class="span-2">
-            <label for="exportTemplateInput">Folder Template Override (leave empty for per-category defaults: e.g. games/{game_title}, anime/{anime_title}, me/{year}/{location_city})</label>
-            <input id="exportTemplateInput" type="text" placeholder="Leave empty for smart per-category sub-folders, or enter e.g. {primary}" />
+            <label for="exportTemplateInput">Folder Template Override (leave empty for per-category defaults: e.g. games/, anime/, me/{year}/{location_city})</label>
+            <input id="exportTemplateInput" type="text" placeholder="Leave empty for smart per-category folders, or enter e.g. {primary}" />
             <div class="template-chips">
               <button type="button" class="chip-btn" data-tpl="{primary}">{primary}</button>
               <button type="button" class="chip-btn" data-tpl="{year}">{year}</button>
@@ -324,8 +314,6 @@
               <button type="button" class="chip-btn" data-tpl="{location_city}">{location_city}</button>
               <button type="button" class="chip-btn" data-tpl="{event_id}">{event_id}</button>
               <button type="button" class="chip-btn" data-tpl="{social_tag}">{social_tag}</button>
-              <button type="button" class="chip-btn" data-tpl="{anime_title}">{anime_title}</button>
-              <button type="button" class="chip-btn" data-tpl="{game_title}">{game_title}</button>
             </div>
           </div>
           <div class="span-2 export-checks">

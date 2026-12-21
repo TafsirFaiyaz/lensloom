@@ -65,11 +65,6 @@ class ScanRequest(BaseModel):
 
 class LabelUpdateRequest(BaseModel):
     manual_label: str | None = None
-    anime_title: str | None = None
-    game_title: str | None = None
-    update_manual_label: bool = True
-    update_anime_title: bool = False
-    update_game_title: bool = False
 
 
 class ThresholdUpdateRequest(BaseModel):
@@ -264,10 +259,6 @@ def _serialize_image(row: dict[str, Any], duplicate_hashes: set[str]) -> dict[st
         or "uncategorized",
         "tags": loads_json_list(row.get("tags_json")),
         "scene_tags": loads_json_list(row.get("scene_tags_json")),
-        "anime_title": row.get("anime_title") or "Unknown",
-        "anime_title_source": row.get("anime_title_source") or "none",
-        "game_title": row.get("game_title") or "Unknown",
-        "game_title_source": row.get("game_title_source") or "none",
         "confidence": row.get("confidence"),
         "reason": row.get("reason") or "",
         "status": row.get("status") or "pending",
@@ -300,8 +291,6 @@ def _query_filtered_images(
     social_tag: str | None = None,
     person: str | None = None,
     scene_tag: str | None = None,
-    anime_title: str | None = None,
-    game_title: str | None = None,
     status: str | None = None,
     only_blurry: bool = False,
     only_bursts: bool = False,
@@ -361,12 +350,6 @@ def _query_filtered_images(
     if scene_tag:
         where.append("images.scene_tags_json LIKE ?")
         params.append(f'%"{scene_tag}"%')
-    if anime_title:
-        where.append("images.anime_title = ?")
-        params.append(anime_title)
-    if game_title:
-        where.append("images.game_title = ?")
-        params.append(game_title)
     if only_blurry:
         where.append("images.is_blurry = 1")
     if only_bursts:
@@ -415,7 +398,7 @@ def _compute_filters_summary(db: Database, config: OrganizerConfig) -> dict[str,
                 """
                 SELECT id, sha256, status, pred_label, manual_label, confidence,
                        location_country, location_city, year_month, event_id,
-                       social_tag, people_tags_json, scene_tags_json, anime_title, game_title,
+                       social_tag, people_tags_json, scene_tags_json,
                        is_blurry, burst_group_id,
                        COALESCE(manual_label, pred_label, 'uncategorized') AS effective_label
                 FROM images
@@ -431,8 +414,6 @@ def _compute_filters_summary(db: Database, config: OrganizerConfig) -> dict[str,
     socials: dict[str, int] = {}
     people: dict[str, int] = {}
     scenes: dict[str, int] = {}
-    anime_titles: dict[str, int] = {}
-    game_titles: dict[str, int] = {}
 
     sha_counts: dict[str, int] = {}
     for r in rows:
@@ -493,12 +474,6 @@ def _compute_filters_summary(db: Database, config: OrganizerConfig) -> dict[str,
             people[p] = people.get(p, 0) + 1
         for s in loads_json_list(r.get("scene_tags_json")):
             scenes[s] = scenes.get(s, 0) + 1
-        if eff == "anime" or (r.get("anime_title") and r.get("anime_title") != "Unknown"):
-            at = str(r.get("anime_title") or "Unknown")
-            anime_titles[at] = anime_titles.get(at, 0) + 1
-        if eff == "games" or (r.get("game_title") and r.get("game_title") != "Unknown"):
-            gt = str(r.get("game_title") or "Unknown")
-            game_titles[gt] = game_titles.get(gt, 0) + 1
 
     categories_meta = [
         {
@@ -528,8 +503,6 @@ def _compute_filters_summary(db: Database, config: OrganizerConfig) -> dict[str,
         "social_tags": sorted(socials.items(), key=lambda x: (-x[1], x[0])),
         "people": sorted(people.items(), key=lambda x: (-x[1], x[0])),
         "scene_tags": sorted(scenes.items(), key=lambda x: (-x[1], x[0])),
-        "anime_titles": sorted(anime_titles.items(), key=lambda x: (x[0] == "Unknown", -x[1], x[0])),
-        "game_titles": sorted(game_titles.items(), key=lambda x: (x[0] == "Unknown", -x[1], x[0])),
         "active_source_root": infer_source_root(db),
         "active_undo_run": next(
             (r for r in list_export_runs(db, include_undone=False)),
@@ -548,7 +521,7 @@ def create_app(
     thumbs_dir: str | Path = "data/thumbs",
     manifests_dir: str | Path = "manifests",
 ) -> FastAPI:
-    app = FastAPI(title="LensLoom", version="1.3.1")
+    app = FastAPI(title="LensLoom", version="1.4.0")
     cfg_path = Path(config_path)
     state: dict[str, Any] = {
         "db": Database(db_path),
@@ -618,8 +591,6 @@ def create_app(
         social_tag: str | None = None,
         person: str | None = None,
         scene_tag: str | None = None,
-        anime_title: str | None = None,
-        game_title: str | None = None,
         status: str | None = None,
         only_blurry: bool = False,
         only_bursts: bool = False,
@@ -640,8 +611,6 @@ def create_app(
             social_tag=social_tag,
             person=person,
             scene_tag=scene_tag,
-            anime_title=anime_title,
-            game_title=game_title,
             status=status,
             only_blurry=only_blurry,
             only_bursts=only_bursts,
@@ -713,39 +682,24 @@ def create_app(
         if row is None:
             raise HTTPException(status_code=404, detail="Image not found")
 
-        if req.update_manual_label:
-            if req.manual_label is not None:
-                if req.manual_label not in cfg.categories:
-                    raise HTTPException(
-                        status_code=400,
-                        detail=f"Unknown category '{req.manual_label}'",
-                    )
-                new_status = "exported" if row.get("status") == "exported" else "auto"
-                db.update_image(image_id, manual_label=req.manual_label, status=new_status)
+        if req.manual_label is not None:
+            if req.manual_label not in cfg.categories:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Unknown category '{req.manual_label}'",
+                )
+            new_status = "exported" if row.get("status") == "exported" else "auto"
+            db.update_image(image_id, manual_label=req.manual_label, status=new_status)
+        else:
+            # Clear override -> revert status based on pred_label & confidence.
+            pred = row.get("pred_label")
+            conf = float(row.get("confidence") or 0.0)
+            if pred:
+                thresh = cfg.threshold_for(str(pred))
+                reverted = "auto" if conf >= thresh else "review"
             else:
-                # Clear override -> revert status based on pred_label & confidence.
-                pred = row.get("pred_label")
-                conf = float(row.get("confidence") or 0.0)
-                if pred:
-                    thresh = cfg.threshold_for(str(pred))
-                    reverted = "auto" if conf >= thresh else "review"
-                else:
-                    reverted = "pending"
-                db.update_image(image_id, manual_label=None, status=reverted)
-
-        if req.update_anime_title:
-            cleaned = (req.anime_title or "").strip()
-            if cleaned and cleaned.lower() != "unknown":
-                db.update_image(image_id, anime_title=cleaned[:100], anime_title_source="manual")
-            else:
-                db.update_image(image_id, anime_title="Unknown", anime_title_source="none")
-
-        if req.update_game_title:
-            cleaned = (req.game_title or "").strip()
-            if cleaned and cleaned.lower() != "unknown":
-                db.update_image(image_id, game_title=cleaned[:100], game_title_source="manual")
-            else:
-                db.update_image(image_id, game_title="Unknown", game_title_source="none")
+                reverted = "pending"
+            db.update_image(image_id, manual_label=None, status=reverted)
 
         updated = db.get_by_id(image_id)
         assert updated is not None
