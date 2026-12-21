@@ -105,6 +105,22 @@ def test_dry_run_preview_templates_and_collision_handling(tmp_path: Path) -> Non
     assert len(anime_plan) == 1
     assert Path(anime_plan[0].dest_path).parent == (dest / "anime" / "Wistoria_ Wand and Sword").resolve()
 
+    # Games use {primary}/{game_title} by default!
+    p5 = _create_image(tmp_path / "games" / "zelda.png", (120, 220, 90))
+    db.upsert_image(
+        {
+            "file_path": str(p5),
+            "sha256": "5555666677778888",
+            "year_month": "2026-12",
+            "pred_label": "games",
+            "game_title": "The Legend of Zelda: Ocarina of Time",
+            "status": "auto",
+        }
+    )
+    game_plan = plan_export(db, dest, cfg, categories=["games"])
+    assert len(game_plan) == 1
+    assert Path(game_plan[0].dest_path).parent == (dest / "games" / "The Legend of Zelda_ Ocarina of Time").resolve()
+
 
 def test_hardlink_export_manifest_and_undo_preserves_original(tmp_path: Path) -> None:
     db = Database(tmp_path / "hardlink.db")

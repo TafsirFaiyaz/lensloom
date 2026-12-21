@@ -63,6 +63,8 @@ CREATE TABLE IF NOT EXISTS images (
     scene_tags_json   TEXT    NOT NULL DEFAULT '[]',
     anime_title       TEXT    NOT NULL DEFAULT 'Unknown',
     anime_title_source TEXT   NOT NULL DEFAULT 'none', -- vlm | manual | none
+    game_title        TEXT    NOT NULL DEFAULT 'Unknown',
+    game_title_source TEXT    NOT NULL DEFAULT 'none', -- vlm | manual | none
     confidence        REAL,
     reason            TEXT    NOT NULL DEFAULT '',
 
@@ -89,14 +91,16 @@ CREATE INDEX IF NOT EXISTS idx_images_event_id     ON images(event_id);
 CREATE INDEX IF NOT EXISTS idx_images_burst_group  ON images(burst_group_id);
 CREATE INDEX IF NOT EXISTS idx_images_taken_at     ON images(taken_at);
 CREATE INDEX IF NOT EXISTS idx_images_anime_title  ON images(anime_title);
+CREATE INDEX IF NOT EXISTS idx_images_game_title   ON images(game_title);
 
--- Full-text search index over OCR text, city, tags, scene tags, anime title, and VLM reason.
+-- Full-text search index over OCR text, city, tags, scene tags, anime/game titles, and VLM reason.
 CREATE VIRTUAL TABLE IF NOT EXISTS images_fts USING fts5(
     ocr_text,
     location_city,
     tags_json,
     scene_tags_json,
     anime_title,
+    game_title,
     reason,
     content='images',
     content_rowid='id',
@@ -104,20 +108,20 @@ CREATE VIRTUAL TABLE IF NOT EXISTS images_fts USING fts5(
 );
 
 CREATE TRIGGER IF NOT EXISTS images_ai AFTER INSERT ON images BEGIN
-    INSERT INTO images_fts(rowid, ocr_text, location_city, tags_json, scene_tags_json, anime_title, reason)
-    VALUES (new.id, new.ocr_text, new.location_city, new.tags_json, new.scene_tags_json, new.anime_title, new.reason);
+    INSERT INTO images_fts(rowid, ocr_text, location_city, tags_json, scene_tags_json, anime_title, game_title, reason)
+    VALUES (new.id, new.ocr_text, new.location_city, new.tags_json, new.scene_tags_json, new.anime_title, new.game_title, new.reason);
 END;
 
 CREATE TRIGGER IF NOT EXISTS images_ad AFTER DELETE ON images BEGIN
-    INSERT INTO images_fts(images_fts, rowid, ocr_text, location_city, tags_json, scene_tags_json, anime_title, reason)
-    VALUES ('delete', old.id, old.ocr_text, old.location_city, old.tags_json, old.scene_tags_json, old.anime_title, old.reason);
+    INSERT INTO images_fts(images_fts, rowid, ocr_text, location_city, tags_json, scene_tags_json, anime_title, game_title, reason)
+    VALUES ('delete', old.id, old.ocr_text, old.location_city, old.tags_json, old.scene_tags_json, old.anime_title, old.game_title, old.reason);
 END;
 
 CREATE TRIGGER IF NOT EXISTS images_au AFTER UPDATE ON images BEGIN
-    INSERT INTO images_fts(images_fts, rowid, ocr_text, location_city, tags_json, scene_tags_json, anime_title, reason)
-    VALUES ('delete', old.id, old.ocr_text, old.location_city, old.tags_json, old.scene_tags_json, old.anime_title, old.reason);
-    INSERT INTO images_fts(rowid, ocr_text, location_city, tags_json, scene_tags_json, anime_title, reason)
-    VALUES (new.id, new.ocr_text, new.location_city, new.tags_json, new.scene_tags_json, new.anime_title, new.reason);
+    INSERT INTO images_fts(images_fts, rowid, ocr_text, location_city, tags_json, scene_tags_json, anime_title, game_title, reason)
+    VALUES ('delete', old.id, old.ocr_text, old.location_city, old.tags_json, old.scene_tags_json, old.anime_title, old.game_title, old.reason);
+    INSERT INTO images_fts(rowid, ocr_text, location_city, tags_json, scene_tags_json, anime_title, game_title, reason)
+    VALUES (new.id, new.ocr_text, new.location_city, new.tags_json, new.scene_tags_json, new.anime_title, new.game_title, new.reason);
 END;
 
 -- Export manifests for Milestone 5 (reversible hardlink/symlink/copy/move runs).
@@ -177,6 +181,8 @@ UPDATABLE_COLUMNS: frozenset[str] = frozenset(
         "scene_tags_json",
         "anime_title",
         "anime_title_source",
+        "game_title",
+        "game_title_source",
         "confidence",
         "reason",
         "manual_label",
@@ -198,6 +204,8 @@ INHERITABLE_FIELDS: tuple[str, ...] = (
     "scene_tags_json",
     "anime_title",
     "anime_title_source",
+    "game_title",
+    "game_title_source",
     "confidence",
     "reason",
     "manual_label",
@@ -286,12 +294,20 @@ class Database:
                     conn.execute(
                         "ALTER TABLE images ADD COLUMN anime_title_source TEXT NOT NULL DEFAULT 'none'"
                     )
+                if "game_title" not in img_cols:
+                    conn.execute(
+                        "ALTER TABLE images ADD COLUMN game_title TEXT NOT NULL DEFAULT 'Unknown'"
+                    )
+                if "game_title_source" not in img_cols:
+                    conn.execute(
+                        "ALTER TABLE images ADD COLUMN game_title_source TEXT NOT NULL DEFAULT 'none'"
+                    )
 
                 fts_cols = {
                     row["name"]
                     for row in conn.execute("PRAGMA table_info(images_fts)").fetchall()
                 }
-                if fts_cols and "anime_title" not in fts_cols:
+                if fts_cols and ("anime_title" not in fts_cols or "game_title" not in fts_cols):
                     conn.executescript(
                         """
                         DROP TRIGGER IF EXISTS images_ai;
