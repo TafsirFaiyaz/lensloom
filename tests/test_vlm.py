@@ -13,8 +13,10 @@ from organizer.vlm import (
     VlmEngine,
     parse_json_payload,
     sanitize_anime_title,
+    sanitize_game_title,
     validate_anime_response,
     validate_classification_response,
+    validate_game_response,
     validate_scene_response,
 )
 
@@ -171,3 +173,21 @@ def test_anime_title_validation_and_hallucination_guard() -> None:
         min_confidence=0.65,
     )
     assert unsure.anime_title == "Unknown"
+
+
+def test_game_title_validation_and_hallucination_guard() -> None:
+    assert sanitize_game_title("The Legend of Zelda: Ocarina of Time (1998)") == "The Legend of Zelda: Ocarina of Time"
+    assert sanitize_game_title("Elden Ring [PS5]") == "Elden Ring"
+    assert sanitize_game_title("video game") == "Unknown"
+
+    confident = validate_game_response(
+        {"game_title": "Hollow Knight (PC)", "confidence": 0.92, "reason": "Distinctive HUD."},
+        min_confidence=0.65,
+    )
+    assert confident.game_title == "Hollow Knight"
+
+    unsure = validate_game_response(
+        {"game_title": "Minecraft", "confidence": 0.30, "reason": "Unsure."},
+        min_confidence=0.65,
+    )
+    assert unsure.game_title == "Unknown"

@@ -115,7 +115,13 @@ _CHATS_WEB_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"\b\d{1,2}[:;]\d{2}\s*(?:am|pm)\b", re.IGNORECASE),
     re.compile(r"\b(rules-and-|blacklisted\s+user|attempted\s+ticket|mention\s+users|the\s+free\s+pub|discord)\b", re.IGNORECASE),
     re.compile(r"\b(having\s+same\s+screenshot|want\s+proof|don'?t\s+bullshit|exact\s+same\s+time)\b", re.IGNORECASE),
-    re.compile(r"\b(legend\s+of\s+zelda|ocarina\s+of\s+time|rated\s+t|ganondorf|hyrulean)\b", re.IGNORECASE),
+)
+
+_GAMES_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"\b(legend\s+of\s+zelda|ocarina\s+of\s+time|ganondorf|hyrulean|triforce)\b", re.IGNORECASE),
+    re.compile(r"\b(elden\s+ring|hollow\s+knight|valorant|brawlhalla|genshin\s+impact|cyberpunk\s+2077|red\s+dead\s+redemption|god\s+of\s+war|sekiro|dark\s+souls|minecraft|counter-?strike|dota\s*2)\b", re.IGNORECASE),
+    re.compile(r"\b(press\s+start|new\s+game|continue\s+game|load\s+game|game\s+over|boss\s+fight|achievement\s+unlocked|level\s+up|hp\s*/\s*mp)\b", re.IGNORECASE),
+    re.compile(r"\b(nintendo|playstation|xbox|steam\s+deck|rated\s+[emtr]\b|esrb)\b", re.IGNORECASE),
 )
 
 
@@ -182,6 +188,14 @@ def apply_fast_rules(ocr_text: str, config: OrganizerConfig) -> RuleMatch | None
         conf = min(0.90, 0.75 + 0.05 * chat_hits)
         candidates.append(
             ("chats_web", conf, f"Matched {chat_hits} chat/web screenshot OCR markers.")
+        )
+
+    # 7. Video Games & Gaming Screenshots
+    game_hits = _count_hits(norm, _GAMES_PATTERNS)
+    if game_hits >= 2:
+        conf = min(0.92, 0.78 + 0.05 * game_hits)
+        candidates.append(
+            ("games", conf, f"Matched {game_hits} video game OCR markers.")
         )
 
     # Keep only categories that exist in the user's categories.yaml!

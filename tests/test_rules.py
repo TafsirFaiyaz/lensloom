@@ -93,6 +93,13 @@ def test_real_desktop_screenshots_and_arabic_digit_ocr_leakage() -> None:
     assert discord_match is not None
     assert discord_match.primary_label == "chats_web"
 
+    game_match = apply_fast_rules(
+        "The Legend of Zelda: Ocarina of Time (1998)\nRated E\nNintendo\nLink is tricked by Ganondorf",
+        cfg,
+    )
+    assert game_match is not None
+    assert game_match.primary_label == "games"
+
 
 def test_ambiguous_quotes_and_memes_defer_to_vlm() -> None:
     cfg = load_config()

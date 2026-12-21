@@ -53,6 +53,13 @@ class VlmAnimeResult:
 
 
 @dataclass(frozen=True)
+class VlmGameResult:
+    game_title: str
+    confidence: float
+    reason: str
+
+
+@dataclass(frozen=True)
 class OllamaHealth:
     reachable: bool
     model_available: bool
@@ -173,32 +180,42 @@ class OllamaVlmBackend:
             )
 
     def generate_json(self, prompt: str, image_b64: str) -> dict[str, Any]:
-        body = {
+        base_body: dict[str, Any] = {
             "model": self.model,
             "prompt": prompt,
             "images": [image_b64],
             "stream": False,
-            "format": "json",
             "keep_alive": self.batch_keep_alive,
             "options": {
                 "temperature": 0.1,
                 "num_predict": 320,
             },
         }
+        # Attempt 1 uses Ollama's structured `format: "json"`.
+        # Attempt 2 drops `format: "json"` as a fallback for llama.cpp GBNF
+        # grammar-stack 500 crashes on Qwen2.5-VL, relying on parse_json_payload().
         last_exc: Exception | None = None
-        for attempt in range(2):
-            resp = self._client.post(f"{self.base_url}/api/generate", json=body)
-            if resp.status_code >= 500 and attempt == 0:
-                time.sleep(0.6)
-                continue
+        for use_json_grammar in (True, False):
+            body = dict(base_body)
+            if use_json_grammar:
+                body["format"] = "json"
             try:
+                resp = self._client.post(f"{self.base_url}/api/generate", json=body)
+                if resp.status_code >= 500 and use_json_grammar:
+                    logger.debug(
+                        "Ollama returned %d with format=json (%s); retrying without grammar.",
+                        resp.status_code,
+                        resp.text[:160],
+                    )
+                    time.sleep(0.3)
+                    continue
                 resp.raise_for_status()
                 data = resp.json()
                 return parse_json_payload(str(data.get("response", "")))
             except Exception as exc:
                 last_exc = exc
-                if attempt == 0:
-                    time.sleep(0.4)
+                if use_json_grammar:
+                    time.sleep(0.3)
                     continue
                 raise
         assert last_exc is not None
@@ -256,7 +273,8 @@ def build_classification_prompt(
         f"- extracted_ocr_text: {json.dumps(snippet, ensure_ascii=False)}\n\n"
         "Important classification guidelines:\n"
         "- Do NOT rely on face_count alone: anime/manga characters, cartoons, video games, and posters trigger face detectors. "
-        "Classify anime/manga frames or characters as 'anime' (NOT 'others' and NOT 'quotes' even if subtitles appear).\n"
+        "Classify anime/manga frames or characters as 'anime' (NOT 'others' and NOT 'quotes' even if subtitles appear), "
+        "and classify video game screenshots, gameplay, game menus, covers, or game reviews as 'games' (NOT 'code_ui' and NOT 'others').\n"
         "- Use 'me', 'others', or 'scenery_objects' ONLY for real-world camera photographs.\n"
         "- Use 'code_ui' for terminals, code editors, GitHub/dev pages, OS dialogs, config/text files, or app UIs.\n"
         "- Use 'notes_study' for academic diagrams, architecture charts, lecture slides, curriculum tables, or study sheets.\n"
@@ -369,6 +387,81 @@ def validate_anime_response(
         characters=chars[:6],
         reason=reason,
     )
+
+
+def build_game_title_prompt(*, ocr_text: str = "", file_name: str = "") -> str:
+    """Prompt local VLM to identify the video game title conservatively."""
+    snippet = (ocr_text or "").strip()[:500]
+    return (
+        "You are an offline video game screenshot identifier.\n"
+        "Look closely at the HUD, characters, art style, title text, and OCR clues to identify "
+        "which video game this image is from.\n\n"
+        "Context clues:\n"
+        f"- file_name: {json.dumps(file_name, ensure_ascii=False)}\n"
+        f"- extracted_ocr_text: {json.dumps(snippet, ensure_ascii=False)}\n\n"
+        "Strict rules:\n"
+        "- Return the concise official video game title ONLY "
+        "(do NOT include release year, platform like PS5/PC, or extra commentary).\n"
+        "- If you are NOT genuinely confident which video game it is, set "
+        '"game_title" to "Unknown" and confidence below 0.50. NEVER guess a random popular game.\n\n'
+        "Respond ONLY with valid JSON:\n"
+        "{\n"
+        '  "game_title": "<Official Game Title or Unknown>",\n'
+        '  "confidence": 0.0,\n'
+        '  "reason": "<brief visual or text clue explaining the identification>"\n'
+        "}"
+    )
+
+
+_GENERIC_GAME_TITLES: frozenset[str] = frozenset(
+    {
+        "",
+        "unknown",
+        "none",
+        "null",
+        "n/a",
+        "na",
+        "game",
+        "games",
+        "video game",
+        "gameplay",
+        "game screenshot",
+        "unidentified",
+        "not sure",
+        "unsure",
+        "other",
+    }
+)
+
+
+def sanitize_game_title(raw_title: str | None) -> str:
+    """Normalize a video game title string or return ``'Unknown'`` if empty/generic."""
+    text = str(raw_title or "").strip().strip('"').strip("'").strip()
+    # Strip trailing release year e.g. "(1998)" or platform tags like "[PS5]"
+    text = re.sub(r"\s*[\(\[]\s*(?:19|20)\d{2}\s*[\)\]]\s*$", "", text).strip()
+    text = re.sub(r"\s*[\(\[]\s*(?:pc|ps[1-5]|xbox|switch|steam)\s*[\)\]]\s*$", "", text, flags=re.IGNORECASE).strip()
+    if text.lower() in _GENERIC_GAME_TITLES or len(text) < 2:
+        return "Unknown"
+    return text[:100]
+
+
+def validate_game_response(
+    raw: dict[str, Any],
+    *,
+    min_confidence: float = 0.65,
+) -> VlmGameResult:
+    title = sanitize_game_title(raw.get("game_title"))
+    try:
+        conf = float(raw.get("confidence", 0.0))
+    except (TypeError, ValueError):
+        conf = 0.0
+    conf = round(max(0.0, min(1.0, conf)), 3)
+
+    if title == "Unknown" or conf < min_confidence:
+        title = "Unknown"
+
+    reason = str(raw.get("reason") or "").strip()[:300]
+    return VlmGameResult(game_title=title, confidence=conf, reason=reason)
 
 
 def validate_classification_response(
@@ -522,12 +615,30 @@ class VlmEngine:
             min_confidence=self.config.defaults.anime_title_min_confidence,
         )
 
+    def identify_game_title(
+        self,
+        file_path: Path,
+        *,
+        ocr_text: str = "",
+    ) -> VlmGameResult:
+        b64 = encode_resized_image_b64(
+            file_path,
+            max_dim=self.config.defaults.vlm_max_image_dim,
+        )
+        prompt = build_game_title_prompt(ocr_text=ocr_text, file_name=file_path.name)
+        raw = self.backend.generate_json(prompt, b64)
+        return validate_game_response(
+            raw,
+            min_confidence=self.config.defaults.game_title_min_confidence,
+        )
+
 
 @dataclass
 class Pass3Summary:
     classified: int = 0
     scene_tagged: int = 0
     anime_identified: int = 0
+    games_identified: int = 0
     auto_resolved: int = 0
     sent_to_review: int = 0
     skipped: int = 0
@@ -579,7 +690,16 @@ def run_pass3(
         and (force or str(r.get("anime_title_source") or "none") == "none")
     ]
 
-    total_work = len(to_classify) + len(to_scene_tag) + len(to_identify_anime)
+    to_identify_games = [
+        r
+        for r in all_rows
+        if int(r["id"]) not in classify_ids
+        and str(r.get("effective_label") or "") == "games"
+        and str(r.get("game_title_source") or "none") != "manual"
+        and (force or str(r.get("game_title_source") or "none") == "none")
+    ]
+
+    total_work = len(to_classify) + len(to_scene_tag) + len(to_identify_anime) + len(to_identify_games)
     summary.skipped = max(0, len(all_rows) - len(to_classify))
     if total_work == 0:
         return summary
@@ -594,6 +714,7 @@ def run_pass3(
 
         step = 0
         newly_classified_anime: list[dict[str, Any]] = []
+        newly_classified_games: list[dict[str, Any]] = []
         # 1. Full classification for pending / unresolved items.
         for row in to_classify:
             step += 1
@@ -642,6 +763,8 @@ def run_pass3(
             summary.classified += 1
             if res.primary_label == "anime" and str(row.get("anime_title_source") or "none") != "manual":
                 newly_classified_anime.append(row)
+            elif res.primary_label == "games" and str(row.get("game_title_source") or "none") != "manual":
+                newly_classified_games.append(row)
 
         # 2. Lightweight scene tagging for already-classified real photos (me/others/scenery).
         for row in to_scene_tag:
@@ -669,12 +792,13 @@ def run_pass3(
 
         # 3. Offline anime series title identification for all anime images.
         anime_queue = to_identify_anime + newly_classified_anime
-        total_with_anime = total_work + len(newly_classified_anime)
+        games_queue = to_identify_games + newly_classified_games
+        total_final = total_work + len(newly_classified_anime) + len(newly_classified_games)
         for row in anime_queue:
             step += 1
             file_path = Path(str(row["file_path"]))
             if progress_cb is not None:
-                progress_cb(min(step, total_with_anime), total_with_anime, f"Identifying anime: {file_path.name}")
+                progress_cb(min(step, total_final), total_final, f"Identifying anime: {file_path.name}")
 
             if not file_path.is_file():
                 continue
@@ -696,5 +820,33 @@ def run_pass3(
             )
             if anime_res.anime_title != "Unknown":
                 summary.anime_identified += 1
+
+        # 4. Offline video game title identification for all games images.
+        for row in games_queue:
+            step += 1
+            file_path = Path(str(row["file_path"]))
+            if progress_cb is not None:
+                progress_cb(min(step, total_final), total_final, f"Identifying game: {file_path.name}")
+
+            if not file_path.is_file():
+                continue
+
+            try:
+                game_res = engine.identify_game_title(
+                    file_path,
+                    ocr_text=str(row.get("ocr_text") or ""),
+                )
+            except (UnidentifiedImageError, OSError, ValueError, httpx.HTTPError) as exc:
+                logger.warning("Pass 3 game identification failed on %s: %s", file_path, exc)
+                summary.errors += 1
+                continue
+
+            db.update_image(
+                int(row["id"]),
+                game_title=game_res.game_title,
+                game_title_source="vlm",
+            )
+            if game_res.game_title != "Unknown":
+                summary.games_identified += 1
 
     return summary
