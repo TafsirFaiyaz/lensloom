@@ -54,9 +54,10 @@ priority:
   - prompts
   - code_ui
   - notes_study
+  - anime
   - memes
   - quotes
-  - anime
+  - chats_web
   - scenery_objects
   - wallpapers_art
   - uncategorized
@@ -164,6 +165,14 @@ categories:
     confidence_threshold: 0.70
     export_template: "{primary}/{year_month}"
     hotkey: "a"
+
+  chats_web:
+    display_name: "Chats & Web"
+    description: "Chat conversations (Discord, WhatsApp, Messenger), social media posts, forum threads, game/media reviews, or web article screenshots."
+    is_real_photo: false
+    confidence_threshold: 0.70
+    export_template: "{primary}/{year_month}"
+    hotkey: "c"
 
   scenery_objects:
     display_name: "Scenery & Objects"

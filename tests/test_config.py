@@ -20,6 +20,7 @@ EXPECTED_DEFAULT_CATEGORIES = {
     "code_ui",
     "scenery_objects",
     "anime",
+    "chats_web",
     "wallpapers_art",
     "uncategorized",
 }
