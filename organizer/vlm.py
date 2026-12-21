@@ -207,17 +207,39 @@ def build_classification_prompt(
     """Build strict JSON classification prompt driven directly from ``categories.yaml``."""
     snippet = (ocr_text or "").strip()[:1200]
     scene_vocab = ", ".join(config.scene_tags)
+
+    # When Pass 1 confirmed zero faces, omit 'me' and 'others' from the VLM menu
+    # so smaller 3B VLMs never confuse the key 'others' with "miscellaneous".
+    excluded: set[str] = set()
+    if face_count == 0:
+        excluded.update({"me", "others"})
+    desc_lines = [
+        f"- {name}: {config.categories[name].description}"
+        for name in config.priority
+        if name not in excluded
+    ]
+    descriptions = "\n".join(desc_lines)
+
     return (
         "You are an offline, privacy-first image classification engine.\n"
         "Classify the image into ONE primary category from the allowed list below, "
         "optional secondary category tags, and optional scene tags (for real-world photos).\n\n"
         "Allowed categories:\n"
-        f"{config.vlm_category_descriptions()}\n\n"
+        f"{descriptions}\n\n"
         f"Allowed scene_tags (use ONLY for real photos, else []): [{scene_vocab}]\n\n"
         "Context signals from earlier offline passes:\n"
         f"- face_count: {face_count if face_count is not None else 'unknown'}\n"
         f"- social_tag: {social_tag or 'unknown'}\n"
         f"- extracted_ocr_text: {json.dumps(snippet, ensure_ascii=False)}\n\n"
+        "Important classification guidelines:\n"
+        "- Do NOT rely on face_count alone: anime/manga characters, cartoons, video games, and posters trigger face detectors. "
+        "Classify anime/manga frames or characters as 'anime' (NOT 'others' and NOT 'quotes' even if subtitles appear).\n"
+        "- Use 'me', 'others', or 'scenery_objects' ONLY for real-world camera photographs.\n"
+        "- Use 'code_ui' for terminals, code editors, GitHub/dev pages, OS dialogs, config/text files, or app UIs.\n"
+        "- Use 'notes_study' for academic diagrams, architecture charts, lecture slides, curriculum tables, or study sheets.\n"
+        "- Use 'documents_receipts' for job applications, web forms, IDs, bills, receipts, or official notices.\n"
+        "- Use 'chats_web' for Discord/WhatsApp/Messenger chats (even if a user has an anime username/avatar), social posts, or web articles/reviews.\n"
+        "- Pick the best matching category with realistic confidence; only use 'uncategorized' if truly unreadable.\n\n"
         "Respond ONLY with a single valid JSON object matching this exact schema:\n"
         "{\n"
         '  "primary_label": "<one allowed category key>",\n'
@@ -243,9 +265,15 @@ def build_scene_prompt(config: OrganizerConfig) -> str:
 def validate_classification_response(
     raw: dict[str, Any],
     config: OrganizerConfig,
+    *,
+    face_count: int | None = None,
 ) -> VlmClassification:
     """Sanitize and validate raw VLM JSON against ``categories.yaml``."""
     valid_cats = set(config.categories.keys())
+    if face_count == 0:
+        # Guard against 3B VLMs treating 'others' as "miscellaneous" on faceless screenshots.
+        valid_cats.discard("me")
+        valid_cats.discard("others")
     valid_scenes = set(config.scene_tags)
     fallback = config.defaults.fallback_category
 
@@ -261,11 +289,12 @@ def validate_classification_response(
     if raw_primary in valid_cats and raw_primary not in tags:
         tags.insert(0, raw_primary)
 
-    if tags:
-        primary = config.resolve_primary(tags)
-    elif raw_primary in valid_cats:
+    # Respect an explicit valid primary_label chosen by the VLM; only fall back
+    # to priority resolution when raw_primary is missing/invalid.
+    if raw_primary in valid_cats:
         primary = raw_primary
-        tags = [raw_primary]
+    elif tags:
+        primary = config.resolve_primary(tags)
     else:
         primary = fallback
         tags = [fallback]
@@ -356,7 +385,7 @@ class VlmEngine:
             social_tag=social_tag,
         )
         raw = self.backend.generate_json(prompt, b64)
-        return validate_classification_response(raw, self.config)
+        return validate_classification_response(raw, self.config, face_count=face_count)
 
     def tag_real_photo_scenes(self, file_path: Path) -> VlmSceneResult:
         b64 = encode_resized_image_b64(

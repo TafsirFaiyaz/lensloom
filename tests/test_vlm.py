@@ -32,21 +32,38 @@ def test_parse_json_payload_handles_fences_and_extra_text() -> None:
 def test_validate_classification_sanitizes_hallucinations_and_scene_tags() -> None:
     cfg = load_config()
 
-    # Non-real-photo category must drop scene_tags; priority resolves multi-tag cleanly
+    # Explicit valid primary_label is respected even when secondary tags exist;
+    # non-real-photo category must drop scene_tags.
     res = validate_classification_response(
         {
-            "primary_label": "quotes",
-            "tags": ["quotes", "quran_hadith", "fake_category"],
+            "primary_label": "anime",
+            "tags": ["anime", "quotes", "fake_category"],
             "scene_tags": ["outdoor", "invented_scene"],
             "confidence": 1.5,
-            "reason": "Islamic reminder quote card.",
+            "reason": "Anime screenshot with subtitle.",
         },
         cfg,
+        face_count=0,
     )
-    assert res.primary_label == "quran_hadith"
-    assert res.tags == ["quotes", "quran_hadith"]
+    assert res.primary_label == "anime"
+    assert res.tags == ["anime", "quotes"]
     assert res.scene_tags == []
     assert res.confidence == 1.0
+
+    # When face_count==0, VLM hallucinating 'others' as "miscellaneous" is stripped
+    # and falls back cleanly to the remaining valid tag ('code_ui').
+    misc_res = validate_classification_response(
+        {
+            "primary_label": "others",
+            "tags": ["others", "code_ui"],
+            "confidence": 0.90,
+            "reason": "Terminal window.",
+        },
+        cfg,
+        face_count=0,
+    )
+    assert misc_res.primary_label == "code_ui"
+    assert misc_res.tags == ["code_ui"]
 
     # Real photo keeps only valid scene_tags from categories.yaml
     real_res = validate_classification_response(
