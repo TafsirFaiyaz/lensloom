@@ -146,6 +146,12 @@ CREATE TABLE IF NOT EXISTS export_items (
 );
 
 CREATE INDEX IF NOT EXISTS idx_export_items_run_id ON export_items(run_id);
+
+-- Lightweight key/value settings store (e.g. last_scanned_folder).
+CREATE TABLE IF NOT EXISTS app_meta (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
 """
 
 # Columns eligible for dynamic update via update_image().
@@ -509,6 +515,19 @@ class Database:
         with self.connect() as conn:
             row = conn.execute("SELECT COUNT(*) AS cnt FROM images").fetchone()
             return int(row["cnt"]) if row else 0
+
+    def get_meta(self, key: str, default: str | None = None) -> str | None:
+        with self.connect() as conn:
+            row = conn.execute("SELECT value FROM app_meta WHERE key = ?", (key,)).fetchone()
+            return str(row["value"]) if row is not None else default
+
+    def set_meta(self, key: str, value: str) -> None:
+        with self.transaction() as conn:
+            conn.execute(
+                "INSERT INTO app_meta (key, value) VALUES (?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (key, value),
+            )
 
     def get_duplicate_hashes(self) -> set[str]:
         """Return sha256 values that appear more than once in the catalog."""

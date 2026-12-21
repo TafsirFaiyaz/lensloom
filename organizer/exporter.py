@@ -191,6 +191,7 @@ def _select_export_rows(
     *,
     image_ids: list[int] | None = None,
     categories: list[str] | None = None,
+    source_root_scope: Path | None = None,
     include_review: bool = False,
     include_pending: bool = False,
     include_exported: bool = False,
@@ -206,6 +207,7 @@ def _select_export_rows(
 
     id_filter = set(image_ids) if image_ids is not None else None
     cat_filter = set(categories) if categories is not None else None
+    scope_resolved = source_root_scope.resolve() if source_root_scope is not None else None
 
     selected: list[dict[str, Any]] = []
     for row in rows:
@@ -213,6 +215,12 @@ def _select_export_rows(
             continue
         if id_filter is not None and int(row["id"]) not in id_filter:
             continue
+        if scope_resolved is not None:
+            try:
+                if not Path(str(row["file_path"])).resolve().is_relative_to(scope_resolved):
+                    continue
+            except (OSError, ValueError):
+                continue
         if row.get("status") not in allowed_statuses and row.get("manual_label") is None:
             continue
         eff = str(row.get("effective_label") or "uncategorized")
@@ -224,6 +232,31 @@ def _select_export_rows(
     return selected
 
 
+def infer_source_root(db: Database) -> str | None:
+    """Return the active scanned source folder for in-place organization."""
+    saved = db.get_meta("last_scanned_folder")
+    if saved and Path(saved).is_dir():
+        return str(Path(saved).resolve())
+
+    rows = [r for r in db.list_images() if r.get("status") != "error"]
+    if not rows:
+        return None
+
+    parents = [Path(str(r["file_path"])).resolve().parent for r in rows]
+    # Group by drive/anchor so Windows multi-drive catalogs never crash commonpath().
+    by_anchor: dict[str, list[Path]] = {}
+    for p in parents:
+        by_anchor.setdefault(p.anchor.lower(), []).append(p)
+    largest_group = max(by_anchor.values(), key=len)
+    try:
+        common = Path(os.path.commonpath([str(p) for p in largest_group]))
+        if common.is_dir():
+            return str(common)
+    except ValueError:
+        pass
+    return str(largest_group[0])
+
+
 def plan_export(
     db: Database,
     dest_root: str | Path,
@@ -232,6 +265,7 @@ def plan_export(
     template_override: str | None = None,
     image_ids: list[int] | None = None,
     categories: list[str] | None = None,
+    in_place: bool = False,
     include_review: bool = False,
     include_pending: bool = False,
     include_exported: bool = False,
@@ -247,9 +281,10 @@ def plan_export(
         db,
         image_ids=image_ids,
         categories=categories,
+        source_root_scope=root_resolved if in_place else None,
         include_review=include_review,
         include_pending=include_pending,
-        include_exported=include_exported,
+        include_exported=include_exported or in_place,
     )
 
     claimed: set[Path] = set()
@@ -263,6 +298,12 @@ def plan_export(
             raise ValueError(f"Export path escaped destination root: {dest_dir}")
 
         safe_name = sanitize_path_segment(src.stem, "image") + src.suffix.lower()
+        target_exact = (dest_dir / safe_name).resolve()
+        # In-place idempotency: if the file is already at its exact target path, skip it.
+        if in_place and src.resolve() == target_exact:
+            claimed.add(target_exact)
+            continue
+
         dest_path = _resolve_unique_dest_path(
             dest_dir,
             safe_name,
@@ -346,15 +387,16 @@ def execute_export(
     manifest_dir: str | Path | None = "manifests",
     image_ids: list[int] | None = None,
     categories: list[str] | None = None,
+    in_place: bool = False,
     include_review: bool = False,
     include_pending: bool = False,
     include_exported: bool = False,
     dry_run: bool = False,
     fallback_to_copy: bool = True,
 ) -> ExportRunResult:
-    """Execute (or preview via ``dry_run=True``) an export run and log its manifest."""
+    """Execute (or preview via ``dry_run=True``) an export/in-place organize run."""
     cfg = config or load_config()
-    chosen_mode: ExportMode = mode or cfg.defaults.export_mode
+    chosen_mode: ExportMode = "move" if in_place else (mode or cfg.defaults.export_mode)
     dest_path_root = Path(dest_root).resolve()
 
     plan = plan_export(
@@ -364,6 +406,7 @@ def execute_export(
         template_override=template_override,
         image_ids=image_ids,
         categories=categories,
+        in_place=in_place,
         include_review=include_review,
         include_pending=include_pending,
         include_exported=include_exported,
@@ -394,7 +437,7 @@ def execute_export(
     for planned in plan:
         src = Path(planned.source_path)
         dst = Path(planned.dest_path)
-        if not src.is_file():
+        if not src.exists():
             logger.warning("Export skipped missing source file: %s", src)
             result.skipped += 1
             continue
@@ -409,6 +452,8 @@ def execute_export(
                 chosen_mode,
                 fallback_to_copy=fallback_to_copy,
             )
+            if in_place and actual_mode == "move":
+                _prune_empty_parents(src, dest_path_root)
         except OSError as exc:
             logger.error("Failed to export %s -> %s: %s", src, dst, exc)
             result.errors += 1

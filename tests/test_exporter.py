@@ -10,6 +10,7 @@ from organizer.config import load_config
 from organizer.db import Database
 from organizer.exporter import (
     execute_export,
+    infer_source_root,
     list_export_runs,
     plan_export,
     sanitize_path_segment,
@@ -268,3 +269,94 @@ def test_symlink_falls_back_gracefully_when_unsupported_and_copy_works(tmp_path:
     undo = undo_export_run(db)
     assert undo.removed_links_or_copies == 1
     assert src.is_file()
+
+
+def test_in_place_same_folder_organize_idempotent_and_full_undo(tmp_path: Path) -> None:
+    db = Database(tmp_path / "inplace.db")
+    cfg = load_config()
+    folder = tmp_path / "Screenshots 1"
+
+    p_game = _create_image(folder / "zelda.png", (100, 220, 80))
+    p_anime = _create_image(folder / "wistoria.png", (240, 120, 180))
+    p_code = _create_image(folder / "terminal.png", (40, 60, 90))
+    # Unrelated image in another folder must NOT be touched by in-place organize of `folder`
+    p_other_dir = _create_image(tmp_path / "OtherFolder" / "keep.png", (10, 10, 10))
+
+    id_game = db.upsert_image(
+        {
+            "file_path": str(p_game),
+            "sha256": "1111aaaa",
+            "year_month": "2026-12",
+            "pred_label": "games",
+            "game_title": "Ocarina of Time",
+            "status": "auto",
+        }
+    )
+    id_anime = db.upsert_image(
+        {
+            "file_path": str(p_anime),
+            "sha256": "2222bbbb",
+            "year_month": "2026-12",
+            "pred_label": "anime",
+            "anime_title": "Wistoria",
+            "status": "auto",
+        }
+    )
+    id_code = db.upsert_image(
+        {
+            "file_path": str(p_code),
+            "sha256": "3333cccc",
+            "year_month": "2026-12",
+            "pred_label": "code_ui",
+            "status": "auto",
+        }
+    )
+    db.upsert_image(
+        {
+            "file_path": str(p_other_dir),
+            "sha256": "4444dddd",
+            "year_month": "2026-12",
+            "pred_label": "memes",
+            "status": "auto",
+        }
+    )
+    db.set_meta("last_scanned_folder", str(folder))
+    assert infer_source_root(db) == str(folder.resolve())
+
+    # Organize right inside `folder`!
+    res = execute_export(
+        db,
+        folder,
+        cfg,
+        in_place=True,
+        manifest_dir=tmp_path / "manifests",
+    )
+    assert res.exported == 3
+    assert res.requested_mode == "move"
+    assert res.errors == 0
+
+    expected_game = folder / "games" / "Ocarina of Time" / "zelda.png"
+    expected_anime = folder / "anime" / "Wistoria" / "wistoria.png"
+    expected_code = folder / "code_ui" / "2026-12" / "terminal.png"
+    assert expected_game.is_file()
+    assert expected_anime.is_file()
+    assert expected_code.is_file()
+    assert not p_game.exists() and not p_anime.exists() and not p_code.exists()
+    # Other folder untouched!
+    assert p_other_dir.is_file()
+
+    # Running in-place organize a second time is idempotent (0 files need moving!)
+    res2 = execute_export(db, folder, cfg, in_place=True, manifest_dir=tmp_path / "manifests")
+    assert res2.exported == 0
+
+    # Undo moves all 3 files back to flat `folder` and deletes all empty subdirs!
+    undo = undo_export_run(db)
+    assert undo.restored == 3
+    assert undo.errors == 0
+    assert p_game.is_file() and p_anime.is_file() and p_code.is_file()
+    assert not (folder / "games").exists()
+    assert not (folder / "anime").exists()
+    assert not (folder / "code_ui").exists()
+    assert Path(db.get_by_id(id_game)["file_path"]) == p_game
+    assert Path(db.get_by_id(id_anime)["file_path"]) == p_anime
+    assert Path(db.get_by_id(id_code)["file_path"]) == p_code
