@@ -28,10 +28,11 @@ easyocr>=1.7.2,<2.0
 # --- Pass 3: Local Ollama VLM HTTP Client (Milestone 4) ---
 httpx>=0.27,<1.0
 
-# --- Web Backend & Local UI (Milestone 6) ---
+# --- Native Desktop App & Local Engine ---
 fastapi>=0.115,<1.0
 uvicorn[standard]>=0.32,<1.0
 python-multipart>=0.0.12,<1.0
+pywebview>=5.3
 
 # --- Testing & Development ---
 pytest>=8.3,<9.0
