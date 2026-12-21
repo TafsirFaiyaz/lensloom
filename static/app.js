@@ -28,6 +28,26 @@ const state = {
   scanEventSource: null,
 };
 
+const CATEGORY_COLORS = {
+  me: "#60a5fa",
+  others: "#38bdf8",
+  quran_hadith: "#34d399",
+  quotes: "#a78bfa",
+  memes: "#fbbf24",
+  prompts: "#818cf8",
+  documents_receipts: "#fb923c",
+  notes_study: "#2dd4bf",
+  code_ui: "#22d3ee",
+  anime: "#f472b6",
+  scenery_objects: "#4ade80",
+  wallpapers_art: "#c084fc",
+  uncategorized: "#94a3b8",
+};
+
+function categoryColor(key) {
+  return CATEGORY_COLORS[key] || "#94a3b8";
+}
+
 const $ = (id) => document.getElementById(id);
 
 function showToast(msg) {
@@ -244,7 +264,8 @@ function bindEvents() {
       return;
     }
     const cats = (state.filtersMeta && state.filtersMeta.categories) || [];
-    const matched = cats.find((c) => c.hotkey === e.key);
+    const pressed = e.key.toLowerCase();
+    const matched = cats.find((c) => c.hotkey && c.hotkey.toLowerCase() === pressed);
     if (matched) {
       e.preventDefault();
       assignReviewLabel(matched.key);
@@ -277,17 +298,22 @@ async function refreshFilters() {
   $("burstCount").textContent = data.burst_count;
   $("dupCount").textContent = data.duplicate_count;
 
+  if ($("statTotal")) $("statTotal").textContent = data.total_images;
+  if ($("statReview")) $("statReview").textContent = data.review_count;
+  if ($("statEvents")) $("statEvents").textContent = data.events.length;
+  if ($("statQuality")) $("statQuality").textContent = `${data.burst_count} / ${data.blurry_count}`;
+
   const list = $("categoryList");
   const allBtn = `
     <button class="cat-item ${state.filters.category === "" ? "active" : ""}" data-cat="">
-      <span>All Photos</span>
+      <span class="cat-left"><span class="cat-dot" style="background:linear-gradient(135deg,#60a5fa,#2dd4bf)"></span>All Photos</span>
       <span class="count">${data.total_images}</span>
     </button>`;
   const catBtns = data.categories
     .map(
       (c) => `
       <button class="cat-item ${state.filters.category === c.key ? "active" : ""}" data-cat="${escapeHtml(c.key)}">
-        <span>${escapeHtml(c.display_name)}</span>
+        <span class="cat-left"><span class="cat-dot" style="background:${categoryColor(c.key)}"></span>${escapeHtml(c.display_name)}</span>
         <span class="count">${c.count}</span>
       </button>`
     )
@@ -410,7 +436,7 @@ function renderGallery() {
           <div class="photo-thumb-wrap">
             <img loading="lazy" src="${item.thumb_url}" alt="${escapeHtml(item.file_name)}" />
             <div class="card-badges">
-              <span class="${badgeClass}">${escapeHtml(item.effective_label)}</span>
+              <span class="${badgeClass}"><span class="cat-dot" style="background:${categoryColor(item.effective_label)}"></span>${escapeHtml(item.effective_label)}</span>
               <span class="pill">${conf}</span>
             </div>
           </div>

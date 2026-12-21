@@ -4,15 +4,32 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>LensLoom — Offline Privacy-First Image Organizer</title>
+  <link rel="icon" href="/static/lensloom.ico" />
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
+  <div class="ambient-bg" aria-hidden="true"></div>
+
   <header class="topbar">
     <div class="brand">
-      <div class="brand-logo" aria-hidden="true">LL</div>
+      <div class="brand-logo" aria-hidden="true">
+        <svg viewBox="0 0 36 36" width="22" height="22" fill="none">
+          <circle cx="18" cy="18" r="13.5" stroke="url(#llGrad)" stroke-width="2.5"/>
+          <circle cx="18" cy="18" r="6.5" stroke="#e6edf3" stroke-width="2" opacity="0.9"/>
+          <circle cx="18" cy="18" r="2.2" fill="#2dd4bf"/>
+          <path d="M18 4.5 L21.5 11.5 M31.5 18 L24.5 21.5 M18 31.5 L14.5 24.5 M4.5 18 L11.5 14.5" stroke="url(#llGrad)" stroke-width="1.6" stroke-linecap="round" opacity="0.8"/>
+          <defs>
+            <linearGradient id="llGrad" x1="4" y1="4" x2="32" y2="32" gradientUnits="userSpaceOnUse">
+              <stop stop-color="#60a5fa"/>
+              <stop offset="0.55" stop-color="#2dd4bf"/>
+              <stop offset="1" stop-color="#f472b6"/>
+            </linearGradient>
+          </defs>
+        </svg>
+      </div>
       <div>
-        <div class="brand-title">LensLoom</div>
-        <div class="brand-sub">100% Local · Read-Only Source</div>
+        <div class="brand-title">LensLoom <span class="ver-tag">v1.0</span></div>
+        <div class="brand-sub">100% Local · Read-Only Studio</div>
       </div>
     </div>
 
@@ -25,10 +42,14 @@
     </nav>
 
     <div class="search-wrap">
+      <svg class="search-icon" viewBox="0 0 20 20" width="15" height="15" fill="none" aria-hidden="true">
+        <circle cx="9" cy="9" r="6" stroke="currentColor" stroke-width="1.8"/>
+        <path d="M13.6 13.6L17.5 17.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+      </svg>
       <input
         id="searchInput"
         type="search"
-        placeholder="Search OCR text, cities, tags, reasons (FTS5)..."
+        placeholder="Search OCR text, cities, anime, tags, reasons…"
         autocomplete="off"
       />
     </div>
@@ -44,7 +65,7 @@
   <section id="progressBanner" class="progress-banner hidden">
     <div class="progress-row">
       <span id="progressStage" class="progress-stage">Scanning</span>
-      <span id="progressText" class="progress-text">Preparing...</span>
+      <span id="progressText" class="progress-text">Preparing…</span>
       <span id="progressPct" class="progress-pct">0%</span>
     </div>
     <div class="progress-track">
@@ -56,14 +77,14 @@
   <section id="scanDrawer" class="scan-drawer hidden">
     <div class="scan-drawer-inner">
       <div class="scan-field grow">
-        <label for="scanFolderInput">Source Photo Folder (Read-Only)</label>
+        <label for="scanFolderInput">Source Photo Folder (Read-Only Guarantee)</label>
         <div class="input-row">
           <input id="scanFolderInput" type="text" placeholder="e.g. D:\Photos\CameraRoll" />
           <button id="browseFolderBtn" class="btn btn-secondary" type="button">Browse…</button>
         </div>
       </div>
       <div class="scan-field">
-        <label>Passes (Sequential 8 GB VRAM-Safe)</label>
+        <label>Sequential Passes (8 GB VRAM-Safe)</label>
         <div class="pass-checks">
           <label><input type="checkbox" class="pass-check" value="0" checked /> 0: Ingest</label>
           <label><input type="checkbox" class="pass-check" value="1" checked /> 1: Faces</label>
@@ -84,10 +105,10 @@
 
   <!-- Main Workspace -->
   <main class="workspace">
-    <!-- Multi-Filter Sidebar (Gallery) -->
+    <!-- Multi-Filter Sidebar -->
     <aside id="sidebar" class="sidebar">
       <div class="sidebar-header">
-        <span>Filters</span>
+        <span>Collections &amp; Filters</span>
         <button id="clearFiltersBtn" class="link-btn" type="button">Reset all</button>
       </div>
 
@@ -151,14 +172,34 @@
     <section class="content">
       <!-- Tab 1: Gallery -->
       <div id="viewGallery" class="view active">
+        <div class="stats-strip" id="statsStrip">
+          <div class="stat-card">
+            <div class="stat-label">Total Indexed</div>
+            <div class="stat-value" id="statTotal">0</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">Needs Review</div>
+            <div class="stat-value stat-warn" id="statReview">0</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">Auto-Trips</div>
+            <div class="stat-value stat-teal" id="statEvents">0</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">Burst / Blurry</div>
+            <div class="stat-value stat-pink" id="statQuality">0 / 0</div>
+          </div>
+        </div>
+
         <div class="view-toolbar">
           <div id="galleryStats" class="stats-text">0 images</div>
           <div id="activeFilterChips" class="chips"></div>
         </div>
         <div id="galleryGrid" class="gallery-grid"></div>
         <div id="galleryEmpty" class="empty-state hidden">
-          <h3>No images match your current filters</h3>
-          <p>Click <strong>Scan Folder</strong> above to index a photo directory read-only, or reset filters.</p>
+          <div class="empty-icon">✦</div>
+          <h3>Your local darkroom is ready</h3>
+          <p>Click <strong>Scan Folder</strong> above to index any photo library read-only, or clear active filters.</p>
         </div>
         <div class="pagination-row">
           <button id="loadMoreBtn" class="btn btn-secondary hidden" type="button">Load More</button>
@@ -169,12 +210,13 @@
       <div id="viewReview" class="view hidden">
         <div class="view-toolbar">
           <div id="reviewStats" class="stats-text">Review Queue</div>
-          <div class="hint-text">Keyboard shortcuts: <code>1–9</code>, <code>0</code> to assign category · <code>← / →</code> to skip</div>
+          <div class="hint-text">Hotkeys: <code>1–9</code>, <code>0</code>, <code>A</code> (Anime), <code>W</code> (Art) · <code>← / →</code> skip</div>
         </div>
         <div id="reviewStage" class="review-stage"></div>
         <div id="reviewEmpty" class="empty-state hidden">
-          <h3>Review Queue is clear</h3>
-          <p>All classified images are above the confidence threshold or manually verified.</p>
+          <div class="empty-icon">✓</div>
+          <h3>Review Queue is spotless</h3>
+          <p>Every classified photo is above your confidence threshold or manually verified.</p>
         </div>
       </div>
 
@@ -196,8 +238,9 @@
         </div>
         <div id="calibrationGrid" class="calibration-grid"></div>
         <div id="calibrationEmpty" class="empty-state hidden">
+          <div class="empty-icon">◎</div>
           <h3>No face similarity scores yet</h3>
-          <p>Add 5–10 reference selfies into <code>data/me_refs/</code> and run Pass 1 to calibrate face matching.</p>
+          <p>Click <strong>Open me_refs Folder</strong>, drop in 5–10 selfies of yourself, and run Pass 1.</p>
         </div>
       </div>
     </section>
@@ -225,7 +268,7 @@
     <div class="modal-backdrop" data-close="exportModal"></div>
     <div class="modal-card modal-wide">
       <div class="modal-header">
-        <h3>Safe Export &amp; Undo</h3>
+        <h3>Safe Export &amp; Reversible Undo</h3>
         <button class="btn btn-ghost" data-close="exportModal" type="button">✕</button>
       </div>
       <div class="modal-body">
