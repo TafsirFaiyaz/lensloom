@@ -133,7 +133,8 @@ CREATE TABLE IF NOT EXISTS export_items (
     image_id    INTEGER NOT NULL REFERENCES images(id) ON DELETE CASCADE,
     source_path TEXT    NOT NULL,
     dest_path   TEXT    NOT NULL,
-    mode        TEXT    NOT NULL
+    mode        TEXT    NOT NULL,
+    prev_status TEXT    NOT NULL DEFAULT 'auto'
 );
 
 CREATE INDEX IF NOT EXISTS idx_export_items_run_id ON export_items(run_id);
@@ -260,6 +261,15 @@ class Database:
     def init_schema(self) -> None:
         with self.transaction() as conn:
             conn.executescript(SCHEMA_SQL)
+            # Lightweight idempotent migration for pre-existing Milestone 2-4 DBs.
+            cols = {
+                row["name"]
+                for row in conn.execute("PRAGMA table_info(export_items)").fetchall()
+            }
+            if "prev_status" not in cols:
+                conn.execute(
+                    "ALTER TABLE export_items ADD COLUMN prev_status TEXT NOT NULL DEFAULT 'auto'"
+                )
 
     def get_by_path(self, file_path: str | Path) -> dict[str, Any] | None:
         normalized = str(Path(file_path))
