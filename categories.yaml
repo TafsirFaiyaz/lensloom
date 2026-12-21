@@ -40,7 +40,7 @@ defaults:
   # Pass 3: Local Ollama VLM settings (100% offline on localhost).
   ollama_base_url: "http://127.0.0.1:11434"
   vlm_model: "qwen2.5vl:3b"
-  vlm_max_image_dim: 1024
+  vlm_max_image_dim: 640
   vlm_timeout_seconds: 90
   vlm_keep_alive: "0s"  # Immediately unload from 8 GB VRAM after batch/pass
   anime_title_min_confidence: 0.65

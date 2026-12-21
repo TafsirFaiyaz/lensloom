@@ -191,3 +191,44 @@ def test_game_title_validation_and_hallucination_guard() -> None:
         min_confidence=0.65,
     )
     assert unsure.game_title == "Unknown"
+
+
+def test_ollama_backend_resets_poisoned_runner_on_500_and_recovers(tmp_path: Path) -> None:
+    attempts = {"generate": 0, "resets": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8")) if request.content else {}
+        if body.get("keep_alive") == 0:
+            attempts["resets"] += 1
+            return httpx.Response(200, json={"done": True})
+        attempts["generate"] += 1
+        if attempts["generate"] == 1:
+            return httpx.Response(500, json={"error": "prediction aborted, token repeat limit reached"})
+        return httpx.Response(
+            200,
+            json={
+                "response": json.dumps(
+                    {
+                        "primary_label": "games",
+                        "tags": ["games"],
+                        "scene_tags": [],
+                        "confidence": 0.92,
+                        "reason": "Recovered after runner reset.",
+                    }
+                )
+            },
+        )
+
+    img = tmp_path / "shot.png"
+    Image.new("RGB", (64, 64), color=(10, 20, 30)).save(img)
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    backend = OllamaVlmBackend(base_url="http://127.0.0.1:11434", model="qwen2.5vl:3b", http_client=client)
+    cfg = load_config()
+    with VlmEngine(cfg, backend=backend) as engine:
+        res = engine.classify_image(img)
+        assert res.primary_label == "games"
+        assert res.confidence == 0.92
+    client.close()
+
+    assert attempts["generate"] == 2
+    assert attempts["resets"] >= 2  # 1 reset on 500 + 1 unload on close()

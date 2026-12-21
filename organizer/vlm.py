@@ -180,7 +180,7 @@ class OllamaVlmBackend:
             )
 
     def generate_json(self, prompt: str, image_b64: str) -> dict[str, Any]:
-        base_body: dict[str, Any] = {
+        body: dict[str, Any] = {
             "model": self.model,
             "prompt": prompt,
             "images": [image_b64],
@@ -188,38 +188,52 @@ class OllamaVlmBackend:
             "keep_alive": self.batch_keep_alive,
             "options": {
                 "temperature": 0.1,
-                "num_predict": 320,
+                "num_predict": 260,
+                "num_ctx": 4096,
             },
         }
-        # Attempt 1 uses Ollama's structured `format: "json"`.
-        # Attempt 2 drops `format: "json"` as a fallback for llama.cpp GBNF
-        # grammar-stack 500 crashes on Qwen2.5-VL, relying on parse_json_payload().
+        # Deliberately omit Ollama's `format: "json"` GBNF grammar because
+        # Ollama 0.40.x + qwen2.5vl hits llama-server GBNF 500 crashes and
+        # KV-cache poisoning; our prompt + parse_json_payload() handle JSON safely.
+        # If a transient 500 still occurs (e.g. token repeat limit), evict and
+        # reload the runner (`keep_alive: 0`) before retrying so one bad image
+        # can NEVER poison the rest of the batch!
         last_exc: Exception | None = None
-        for use_json_grammar in (True, False):
-            body = dict(base_body)
-            if use_json_grammar:
-                body["format"] = "json"
+        for attempt in range(2):
             try:
                 resp = self._client.post(f"{self.base_url}/api/generate", json=body)
-                if resp.status_code >= 500 and use_json_grammar:
-                    logger.debug(
-                        "Ollama returned %d with format=json (%s); retrying without grammar.",
+                if resp.status_code >= 500 and attempt == 0:
+                    logger.warning(
+                        "Ollama returned %d (%s); resetting VLM runner and retrying.",
                         resp.status_code,
                         resp.text[:160],
                     )
-                    time.sleep(0.3)
+                    self._reset_runner()
+                    time.sleep(0.8)
                     continue
                 resp.raise_for_status()
                 data = resp.json()
                 return parse_json_payload(str(data.get("response", "")))
             except Exception as exc:
                 last_exc = exc
-                if use_json_grammar:
-                    time.sleep(0.3)
+                if attempt == 0:
+                    self._reset_runner()
+                    time.sleep(0.6)
                     continue
                 raise
         assert last_exc is not None
         raise last_exc
+
+    def _reset_runner(self) -> None:
+        """Evict a potentially poisoned Ollama runner from VRAM so the next request starts fresh."""
+        try:
+            self._client.post(
+                f"{self.base_url}/api/generate",
+                json={"model": self.model, "prompt": "", "keep_alive": 0, "stream": False},
+                timeout=10.0,
+            )
+        except Exception as exc:
+            logger.debug("Ignoring Ollama runner reset error: %s", exc)
 
     def unload(self) -> None:
         """Explicitly evict the VLM from 8 GB VRAM via ``keep_alive: 0``."""
@@ -243,6 +257,7 @@ def build_classification_prompt(
     ocr_text: str = "",
     face_count: int | None = None,
     social_tag: str | None = None,
+    file_name: str = "",
 ) -> str:
     """Build strict JSON classification prompt driven directly from ``categories.yaml``."""
     snippet = (ocr_text or "").strip()[:1200]
@@ -268,6 +283,7 @@ def build_classification_prompt(
         f"{descriptions}\n\n"
         f"Allowed scene_tags (use ONLY for real photos, else []): [{scene_vocab}]\n\n"
         "Context signals from earlier offline passes:\n"
+        f"- file_name: {json.dumps(file_name, ensure_ascii=False)}\n"
         f"- face_count: {face_count if face_count is not None else 'unknown'}\n"
         f"- social_tag: {social_tag or 'unknown'}\n"
         f"- extracted_ocr_text: {json.dumps(snippet, ensure_ascii=False)}\n\n"
@@ -585,6 +601,7 @@ class VlmEngine:
             ocr_text=ocr_text,
             face_count=face_count,
             social_tag=social_tag,
+            file_name=file_path.name,
         )
         raw = self.backend.generate_json(prompt, b64)
         return validate_classification_response(raw, self.config, face_count=face_count)
