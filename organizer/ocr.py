@@ -221,9 +221,6 @@ def run_pass2(
                     "reason": fn_match.reason,
                     "model_version": "rules+filename:v1",
                 }
-                if fn_match.game_title and str(row.get("game_title_source") or "none") != "manual":
-                    update_fields["game_title"] = fn_match.game_title
-                    update_fields["game_title_source"] = "vlm"
                 if not has_manual and row.get("status") != "exported":
                     update_fields["status"] = "auto"
                 db.update_image(int(row["id"]), **update_fields)

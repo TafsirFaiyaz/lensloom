@@ -41,7 +41,6 @@ class RuleMatch:
     tags: list[str]
     confidence: float
     reason: str
-    game_title: str | None = None
 
 
 # NVIDIA GeForce Experience / ShadowPlay / Xbox Game Bar auto-named gameplay screenshots:
@@ -71,7 +70,6 @@ def match_filename_rules(file_name: str, config: OrganizerConfig) -> RuleMatch |
         tags=["games"],
         confidence=0.96,
         reason=f"Matched game overlay screenshot filename pattern for '{title}'.",
-        game_title=title,
     )
 
 
