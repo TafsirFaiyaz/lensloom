@@ -54,6 +54,46 @@ def test_prompts_code_receipts_and_study_notes_rules() -> None:
     assert study_match.confidence >= 0.80
 
 
+def test_real_desktop_screenshots_and_arabic_digit_ocr_leakage() -> None:
+    cfg = load_config()
+
+    # EasyOCR ['en','ar'] leakage: /mod٤l, v٥.28.7
+    cli_match = apply_fast_rules(
+        "Qwen Code (v٥.28.7)\nAPI Key\nqwen3 (ollama)\n/mod٤l\nAPI Error: 400 context length",
+        cfg,
+    )
+    assert cli_match is not None
+    assert cli_match.primary_label == "code_ui"
+
+    gh_match = apply_fast_rules(
+        "Search notifications\nSort by: Newest to oldest\nGroup by: Date\nmeshery/meshery #1234",
+        cfg,
+    )
+    assert gh_match is not None
+    assert gh_match.primary_label == "code_ui"
+
+    diagram_match = apply_fast_rules(
+        "Hardware-Rooted Persistent Reputation for Federated Learning\nCLIENT\nTPM Identity\nBlockchain Audit Layer",
+        cfg,
+    )
+    assert diagram_match is not None
+    assert diagram_match.primary_label == "notes_study"
+
+    job_match = apply_fast_rules(
+        "Send your PDF to jobs@uap-bd.edu\nPrescribed Job Application Form\nImportant: Hardcopy applications will NOT be accepted.",
+        cfg,
+    )
+    assert job_match is not None
+    assert job_match.primary_label == "documents_receipts"
+
+    discord_match = apply_fast_rules(
+        "The Free Pub\n6:44 PM\nrules-and-cooldown\nBlacklisted User Attempted Ticket",
+        cfg,
+    )
+    assert discord_match is not None
+    assert discord_match.primary_label == "chats_web"
+
+
 def test_ambiguous_quotes_and_memes_defer_to_vlm() -> None:
     cfg = load_config()
 

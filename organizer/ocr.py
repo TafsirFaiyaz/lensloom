@@ -210,7 +210,11 @@ def run_pass2(
                 continue
 
             try:
-                ocr_text = engine.extract_text(file_path)
+                existing_ocr = str(row.get("ocr_text") or "")
+                if not force and existing_ocr.strip():
+                    ocr_text = existing_ocr
+                else:
+                    ocr_text = engine.extract_text(file_path)
             except (UnidentifiedImageError, OSError, ValueError) as exc:
                 logger.warning("Pass 2 OCR failed on %s: %s", file_path, exc)
                 db.update_image(

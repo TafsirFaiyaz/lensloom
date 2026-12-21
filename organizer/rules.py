@@ -1,9 +1,9 @@
 """Pass 2B: Fast, high-precision offline heuristic rules over extracted OCR text.
 
-Designed to resolve obvious Quran/Hadith cards, AI prompts, code/terminal
-screenshots, invoices/receipts, and study notes without spending VLM GPU time,
-while conservatively deferring ambiguous quotes, memes, or ornate calligraphy
-to Pass 3 (Ollama ``qwen2.5vl:3b``).
+Resolves obvious Quran/Hadith cards, AI prompts, code/terminal/GitHub/UI
+screenshots, documents/forms/receipts, study/architecture notes, and
+chat/web screenshots without spending VLM GPU time, while conservatively
+deferring visual scenes (anime, memes, scenery, art, quotes) to Pass 3 VLM.
 """
 
 from __future__ import annotations
@@ -17,10 +17,19 @@ from organizer.config import OrganizerConfig
 _ARABIC_DIACRITICS_RE = re.compile(r"[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED]")
 _ARABIC_LETTER_RE = re.compile(r"[\u0621-\u064A]")
 
+# EasyOCR with ['en', 'ar'] occasionally substitutes Arabic-Indic digits
+# (٤->e, ٥->o, ٧->v, ٨->n) inside Latin words (e.g. "us٤r5", "/mod٤l", "Fl٤").
+_LATIN_ARABIC_DIGIT_MAP = str.maketrans({"٤": "e", "٥": "o", "٧": "v", "٨": "n", "٠": "."})
+_MIXED_LATIN_WORD_RE = re.compile(r"[A-Za-z0-9_/-]*[A-Za-z][A-Za-z0-9_/-]*[٤٥٧٨٠][A-Za-z0-9_/-]*|[A-Za-z0-9_/-]*[٤٥٧٨٠][A-Za-z0-9_/-]*[A-Za-z][A-Za-z0-9_/-]*")
+
 
 def normalize_ocr_text(text: str) -> str:
-    """Normalize whitespace and remove Arabic tashkeel marks for rule matching."""
+    """Normalize whitespace, fix Latin/Arabic OCR digit leakage, strip Arabic tashkeel."""
     cleaned = _ARABIC_DIACRITICS_RE.sub("", text or "")
+    cleaned = _MIXED_LATIN_WORD_RE.sub(
+        lambda m: m.group(0).translate(_LATIN_ARABIC_DIGIT_MAP),
+        cleaned,
+    )
     # Normalize Alef variants (أ/إ/آ -> ا) for consistent Arabic matching.
     cleaned = re.sub(r"[أإآ]", "ا", cleaned)
     return cleaned
@@ -65,7 +74,15 @@ _CODE_UI_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"(=>|===|!==|::|\{\s*\n|\}\s*;|</\w+>)"),
     re.compile(r"\b(git\s+(?:commit|push|pull|status|checkout)|pip\s+install|npm\s+run|pytest|uvicorn|docker\s+run)\b", re.IGNORECASE),
     re.compile(r"\b(select\s+.+\s+from\s+\w+|create\s+table|http/\d|localhost:\d{2,5}|127\.0\.0\.1:\d{2,5})\b", re.IGNORECASE),
-    re.compile(r"(?:^|\n)\s*(?:PS\s+[A-Z]:\\|\$\s+\w+|>>>\s+|ERROR\s*:|Exception\s*:|TypeError:|ValueError:)", re.MULTILINE),
+    re.compile(r"(?:^|\n)\s*(?:PS\s+[A-Z]:\\|\$\s+\w+|>>>\s+|ERROR\s*:|Exception\s*:|TypeError:|ValueError:|API\s+Error\s*:)", re.MULTILINE),
+    # Real desktop/CLI/GitHub/config/Explorer UI screenshots
+    re.compile(r"\b(api\s+key|ollama|context\s+length|/model|qwen\s+code|claude\s+code|codex)\b", re.IGNORECASE),
+    re.compile(r"\b(search\s+notifications|sort\s+by:\s*newest|group\s+by:\s*date|select\s+all)\b", re.IGNORECASE),
+    re.compile(r"(?:\b(pull\s+request|branch|fix\(|feat\(|chore\()|#[0-9]{3,6})", re.IGNORECASE),
+    re.compile(r"\b(date\s+modif\w+|file\s*folder|new\s+text\s+document|engine\.?ini|info\.?txt)\b", re.IGNORECASE),
+    re.compile(r"\b(steamid=|account_name=|fpkg|exfat|payload|ps5\s+pro)\b", re.IGNORECASE),
+    re.compile(r"\b(javascript|typescript|python|github|recharts|meshery)\b", re.IGNORECASE),
+    re.compile(r"\b(file\s*\n\s*edit\s*\n\s*view|edit\s+view)\b", re.IGNORECASE),
 )
 
 _DOCS_RECEIPTS_PATTERNS: tuple[re.Pattern[str], ...] = (
@@ -74,6 +91,11 @@ _DOCS_RECEIPTS_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"\b(transaction\s+id|order\s*(?:id|no|#)|invoice\s*(?:no|#)|payment\s+method|paid\s+by)\b", re.IGNORECASE),
     re.compile(r"\b(boarding\s+pass|e-?ticket|pnr|passport\s+no|national\s+id|nid\s+no|date\s+of\s+birth|license\s+no)\b", re.IGNORECASE),
     re.compile(r"(?:[$€£৳]|USD|BDT|EUR|GBP)\s*\d[\d,]*(?:\.\d{2})?"),
+    # Job applications, official notices, academic/profile forms
+    re.compile(r"\b(job\s+application\s+form|send\s+your\s+pdf|hardcopy\s+applications|following\s+documents)\b", re.IGNORECASE),
+    re.compile(r"\b(position\s+name|email\s+subject|publication\s+setup|data\s+validation\s+stage)\b", re.IGNORECASE),
+    re.compile(r"\b(add\s+another\s+affiliation|first\s+name\s*:|middle\s+name\s*:|orcid|certifications)\b", re.IGNORECASE),
+    re.compile(r"\b[\w.+-]+@[\w-]+\.[\w.-]+\b"),
 )
 
 _NOTES_STUDY_PATTERNS: tuple[re.Pattern[str], ...] = (
@@ -81,6 +103,19 @@ _NOTES_STUDY_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"\b(theorem|corollary|lemma|definition\s*:|proof\s*:|proposition|axiom)\b", re.IGNORECASE),
     re.compile(r"\b(syllabus|midterm|final\s+exam|homework|assignment|exercise\s+\d+|problem\s+set|cheat\s+sheet)\b", re.IGNORECASE),
     re.compile(r"\b(big-?o|time\s+complexity|o\(n\s*log\s*n\)|o\(n\^?2\)|gradient\s+descent|bayes['’]?\s+theorem|eigenvalue)\b", re.IGNORECASE),
+    # Architecture diagrams, federated learning / systems papers, university course tables
+    re.compile(r"\b(federated\s+learning|federated\s+server|aggregation\s+layer)\b", re.IGNORECASE),
+    re.compile(r"\b(blockchain\s+audit|tpm\s+identity|persistent\s+reputation)\b", re.IGNORECASE),
+    re.compile(r"\b(business\s+law|corporations\s+law|auditing|taxation|accounting|fundamentals\s+for\s+managers)\b", re.IGNORECASE),
+    re.compile(r"\[\d+\s*cp\]|\b(stage\s+\d|interpersonal\s+and\s+commun)\b", re.IGNORECASE),
+    re.compile(r"\b(professor|principal|institute\s+of|university|department\s+of|computer\s+science|ixora\s+coccinea|jungle\s+geranium)\b", re.IGNORECASE),
+)
+
+_CHATS_WEB_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"\b\d{1,2}[:;]\d{2}\s*(?:am|pm)\b", re.IGNORECASE),
+    re.compile(r"\b(rules-and-|blacklisted\s+user|attempted\s+ticket|mention\s+users|the\s+free\s+pub|discord)\b", re.IGNORECASE),
+    re.compile(r"\b(having\s+same\s+screenshot|want\s+proof|don'?t\s+bullshit|exact\s+same\s+time)\b", re.IGNORECASE),
+    re.compile(r"\b(legend\s+of\s+zelda|ocarina\s+of\s+time|rated\s+t|ganondorf|hyrulean)\b", re.IGNORECASE),
 )
 
 
@@ -109,7 +144,7 @@ def apply_fast_rules(ocr_text: str, config: OrganizerConfig) -> RuleMatch | None
             )
         )
 
-    # 2. AI Prompts & LLM Chats (requires >= 2 signals, or 1 unambiguous prompt directive)
+    # 2. AI Prompts & LLM Chats
     prompt_hits = _count_hits(norm, _PROMPT_PATTERNS)
     if prompt_hits >= 2:
         conf = min(0.94, 0.80 + 0.05 * prompt_hits)
@@ -117,28 +152,36 @@ def apply_fast_rules(ocr_text: str, config: OrganizerConfig) -> RuleMatch | None
             ("prompts", conf, f"Matched {prompt_hits} AI prompt / LLM chat OCR markers.")
         )
 
-    # 3. Code & Terminal / UI Screenshots (requires >= 2 distinct code/terminal signals)
+    # 3. Code, Terminal, GitHub & System UI Screenshots
     code_hits = _count_hits(norm, _CODE_UI_PATTERNS)
     if code_hits >= 2:
-        conf = min(0.95, 0.78 + 0.06 * code_hits)
+        conf = min(0.95, 0.78 + 0.05 * code_hits)
         candidates.append(
-            ("code_ui", conf, f"Matched {code_hits} code/terminal OCR markers.")
+            ("code_ui", conf, f"Matched {code_hits} code/terminal/UI OCR markers.")
         )
 
-    # 4. Documents & Receipts (requires >= 2 strong document/financial markers)
+    # 4. Documents, Forms & Receipts
     doc_hits = _count_hits(norm, _DOCS_RECEIPTS_PATTERNS)
     if doc_hits >= 2:
-        conf = min(0.95, 0.78 + 0.06 * doc_hits)
+        conf = min(0.95, 0.78 + 0.05 * doc_hits)
         candidates.append(
-            ("documents_receipts", conf, f"Matched {doc_hits} document/receipt OCR markers.")
+            ("documents_receipts", conf, f"Matched {doc_hits} document/form/receipt OCR markers.")
         )
 
-    # 5. Notes & Study (requires >= 2 academic/study markers)
+    # 5. Notes, Diagrams & Study Materials
     study_hits = _count_hits(norm, _NOTES_STUDY_PATTERNS)
     if study_hits >= 2:
-        conf = min(0.90, 0.75 + 0.05 * study_hits)
+        conf = min(0.92, 0.76 + 0.05 * study_hits)
         candidates.append(
-            ("notes_study", conf, f"Matched {study_hits} study/lecture note OCR markers.")
+            ("notes_study", conf, f"Matched {study_hits} study/diagram/academic OCR markers.")
+        )
+
+    # 6. Chats & Web Clippings (Discord, forum, articles)
+    chat_hits = _count_hits(norm, _CHATS_WEB_PATTERNS)
+    if chat_hits >= 2:
+        conf = min(0.90, 0.75 + 0.05 * chat_hits)
+        candidates.append(
+            ("chats_web", conf, f"Matched {chat_hits} chat/web screenshot OCR markers.")
         )
 
     # Keep only categories that exist in the user's categories.yaml!
@@ -149,7 +192,6 @@ def apply_fast_rules(ocr_text: str, config: OrganizerConfig) -> RuleMatch | None
     tags = [c[0] for c in valid_candidates]
     primary = config.resolve_primary(tags)
 
-    # Confidence and reason come from the winning primary category (or max confidence).
     primary_entry = next((c for c in valid_candidates if c[0] == primary), valid_candidates[0])
     reasons = "; ".join(c[2] for c in valid_candidates)
     return RuleMatch(
